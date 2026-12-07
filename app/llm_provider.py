@@ -555,10 +555,10 @@ async def grounded_web_search_json(
         grounded_prompt = (
             f"{prompt}\n\nUSE ONLY THE LIVE SEARCH RESULTS BELOW (if no explicit price appears in these snippets, return null):\n{evidence_block}"
         )
-        txt = await simple_text_chat(grounded_prompt, status=status, json_mode=True)
         try:
+            txt = await simple_text_chat(grounded_prompt, status=status, json_mode=True)
             return json.loads(_strip_json_fences(txt)), [{"title": h["title"], "url": h["url"]} for h in hits]
-        except json.JSONDecodeError:
+        except Exception:
             return {}, []
 
     # 2. Gemini Google Search Grounding

@@ -7,7 +7,7 @@ import json
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, patch
 
-from app.pricing import price_book, price_non_book_item
+from app.pricing import _parse_structured_offers_from_html, price_book, price_non_book_item
 from app.schemas import BookRecord, NonBookItem
 
 
@@ -39,7 +39,10 @@ def test_ungrounded_prices_are_rejected_and_never_returned():
         },
         chunks=[],
     )
-    with patch("app.pricing._fetch_google_books_price", new=AsyncMock(return_value=None)):
+    with (
+        patch("app.pricing._fetch_google_books_price", new=AsyncMock(return_value=None)),
+        patch("app.pricing._fetch_keyless_bookstore_prices", new=AsyncMock(return_value=(None, None))),
+    ):
         priced = asyncio.run(price_book(book, country="US", currency="USD", genai_client=client))
     assert (priced.replacement_cost.amount or 0.0) == 0.0
     assert (priced.used_value.amount or 0.0) == 0.0
@@ -105,3 +108,21 @@ def test_artwork_defaults_to_appraisal_unless_confirmed_print():
     res_print = asyncio.run(price_non_book_item(art, country="US", currency="USD", genai_client=client))
     assert res_print.status == "range"
     assert res_print.replacement_cost.low == 50.0
+
+
+def test_jsonld_structured_offers_parser_requires_book_match():
+    good_html = """<html><head><title>Dune by Frank Herbert</title>
+    <script type="application/ld+json">
+    {"@type":"Product","name":"Dune","offers":[
+      {"@type":"Offer","price":14.99,"priceCurrency":"GBP","itemCondition":"http://schema.org/NewCondition","availability":"http://schema.org/InStock"},
+      {"@type":"AggregateOffer","lowPrice":6.50,"priceCurrency":"GBP","itemCondition":"https://schema.org/UsedCondition"}
+    ]}
+    </script></head></html>"""
+    new_hit, used_hit = _parse_structured_offers_from_html(good_html, "https://www.worldofbooks.com/en-gb/products/dune", "Dune", "9780340960196", "2026-12-07T00:00:00+00:00")
+    assert new_hit and new_hit["amount"] == 14.99 and new_hit["currency"] == "GBP"
+    assert used_hit and used_hit["amount"] == 6.50 and used_hit["currency"] == "GBP"
+
+    mismatch_html = """<html><head><title>Blender Spare Blade</title>
+    <script type="application/ld+json">{"@type":"Product","name":"Blender","offers":[{"@type":"Offer","price":19.0,"priceCurrency":"USD"}]}</script></head></html>"""
+    nh2, uh2 = _parse_structured_offers_from_html(mismatch_html, "https://example.com/blender", "Dune", "9780340960196", "2026-12-07T00:00:00+00:00")
+    assert nh2 is None and uh2 is None

@@ -97,6 +97,10 @@ def test_github_pages_cors_aruco_static_and_header_owner():
         svg_res = client.get("/aruco_10cm.svg")
         assert svg_res.status_code == 200
         assert "RISD CALIBRATION TARGET" in svg_res.text
+        assert client.get("/browser_engine.js").status_code == 200
+        mc = client.get("/multi_country_10_books.json")
+        assert mc.status_code == 200
+        assert len(mc.json()) == 10
 
         cors_res = client.get("/api/health", headers={"Origin": pages_origin})
         assert cors_res.status_code == 200

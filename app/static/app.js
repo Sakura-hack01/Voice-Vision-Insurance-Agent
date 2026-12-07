@@ -1,13 +1,14 @@
-/* RISD Library Contents Claim Studio — Live Voice, Dual-Res Camera, IMU & Archival Ledger */
+/* RISD Library Contents Claim Studio — Dual-Mode (Browser Standalone Engine + FastAPI/Ollama Backend) */
 
 const IS_STATIC_PAGES = window.location.hostname?.endsWith("github.io") || window.location.protocol === "file:";
 const SAVED_BACKEND = typeof localStorage !== "undefined" ? localStorage.getItem("claim_backend_url") : null;
 let API_ORIGIN = IS_STATIC_PAGES ? (SAVED_BACKEND || "http://127.0.0.1:4177") : window.location.origin;
 let WS_ORIGIN = API_ORIGIN.replace(/^http/, "ws");
+
 const LIVE_FRAME_WIDTH = 768;
 const HIRES_FRAME_WIDTH = 1600;
 const LIVE_INTERVAL_MS = 1000;
-const HIRES_INTERVAL_MS = 2500;
+const HIRES_INTERVAL_MS = 2800;
 
 const CURRENCY_SYM = { USD: "$", GBP: "£", INR: "₹", CAD: "C$", AUD: "A$", EUR: "€" };
 
@@ -27,8 +28,12 @@ const els = {
   micBtn: document.querySelector("#micBtn"),
   camBtn: document.querySelector("#camBtn"),
   snapBtn: document.querySelector("#snapBtn"),
+  uploadBtn: document.querySelector("#uploadBtn"),
+  mediaUploadInput: document.querySelector("#mediaUploadInput"),
   newSweepBtn: document.querySelector("#newSweepBtn"),
+  demoSweepBtn: document.querySelector("#demoSweepBtn"),
   finalizeBtn: document.querySelector("#finalizeBtn"),
+  exportJsonBtn: document.querySelector("#exportJsonBtn"),
   exportZipLink: document.querySelector("#exportZipLink"),
   exportHtmlLink: document.querySelector("#exportHtmlLink"),
   agentFeed: document.querySelector("#agentFeed"),
@@ -55,6 +60,33 @@ const els = {
   frameModalTitle: document.querySelector("#frameModalTitle"),
   frameModalImg: document.querySelector("#frameModalImg"),
   closeFrameBtn: document.querySelector("#closeFrameBtn"),
+  engineDialog: document.querySelector("#engineDialog"),
+  closeEngineBtn: document.querySelector("#closeEngineBtn"),
+  engineModeSelect: document.querySelector("#engineModeSelect"),
+  backendUrlInput: document.querySelector("#backendUrlInput"),
+  ollamaUrlInput: document.querySelector("#ollamaUrlInput"),
+  visionModelInput: document.querySelector("#visionModelInput"),
+  byoApiKeyInput: document.querySelector("#byoApiKeyInput"),
+  gbKeyInput: document.querySelector("#gbKeyInput"),
+  saveEngineBtn: document.querySelector("#saveEngineBtn"),
+  multiCountryTbody: document.querySelector("#multiCountryTbody"),
+  gtFileInput: document.querySelector("#gtFileInput"),
+  scoreDemoGtBtn: document.querySelector("#scoreDemoGtBtn"),
+  passBarResults: document.querySelector("#passBarResults"),
+};
+
+function E() {
+  if (typeof RISDBrowserEngine !== "undefined") return RISDBrowserEngine;
+  if (typeof window !== "undefined" && window.RISDBrowserEngine) return window.RISDBrowserEngine;
+  return null;
+}
+
+let engineConfig = {
+  mode: (typeof localStorage !== "undefined" && localStorage.getItem("claim_engine_mode")) || (IS_STATIC_PAGES && !SAVED_BACKEND ? "browser" : "backend"),
+  ollamaUrl: (typeof localStorage !== "undefined" && localStorage.getItem("claim_ollama_url")) || "http://127.0.0.1:11434",
+  visionModel: (typeof localStorage !== "undefined" && localStorage.getItem("claim_vision_model")) || "qwen2.5vl:7b",
+  apiKey: (typeof sessionStorage !== "undefined" && sessionStorage.getItem("claim_byo_api_key")) || "",
+  googleBooksKey: (typeof sessionStorage !== "undefined" && sessionStorage.getItem("claim_gb_key")) || "",
 };
 
 let sessionId = null;
@@ -80,6 +112,22 @@ let serverSttBackend = "live";
 let speechRec = null;
 const playbackSources = new Set();
 
+// Browser-Standalone runtime buffers
+let browserFrames = {}; // { "frames/frame_0001_t004s.jpg": "data:image/jpeg;base64,..." }
+let browserFrameIdx = 0;
+let browserWallObs = [];
+let browserStatedWidthCm = null;
+let browserScaleInfo = null;
+let prevLumaGrid = null;
+let prevLiveTs = 0;
+let lastSpokenHintMs = 0;
+let isBrowserProcessing = false;
+let isDemoWalkthrough = false;
+
+function isBackendMode() {
+  return engineConfig.mode === "backend";
+}
+
 function escapeHtml(s) {
   return String(s ?? "")
     .replaceAll("&", "&amp;")
@@ -100,14 +148,25 @@ function setConnStatus(text, tone = "") {
 async function api(path, options = {}) {
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
   if (ownerToken) headers["X-Sweep-Owner"] = ownerToken;
-  const res = await fetch(`${API_ORIGIN}${path}`, {
-    credentials: "include",
-    ...options,
-    headers,
-  });
-  const payload = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(payload.detail || `HTTP ${res.status}`);
-  return payload;
+  let controller = null;
+  let timer = null;
+  if (options.timeoutMs && typeof AbortController !== "undefined") {
+    controller = new AbortController();
+    timer = setTimeout(() => controller.abort(), options.timeoutMs);
+  }
+  try {
+    const res = await fetch(`${API_ORIGIN}${path}`, {
+      credentials: "include",
+      ...options,
+      signal: controller ? controller.signal : options.signal,
+      headers,
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(payload.detail || `HTTP ${res.status}`);
+    return payload;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 function stopPlayback() {
@@ -120,11 +179,11 @@ function stopPlayback() {
 }
 
 function speakTextFallback(text) {
-  if (!text || !window.speechSynthesis) return;
+  if (!text || typeof window === "undefined" || !window.speechSynthesis) return;
   try {
     window.speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
-    u.rate = 1.02;
+    u.rate = 1.03;
     window.speechSynthesis.speak(u);
   } catch (_) {}
 }
@@ -187,6 +246,20 @@ function updateQualityHud(q) {
   els.cvHintBar.className = `cv-hint-bar ${warn ? "warn" : ""}`;
 }
 
+function appendBrowserTurn(speaker, text) {
+  if (!state) return;
+  const list = [...(state.transcript || []), { id: `t_${Date.now()}_${Math.random()}`, speaker, text, final: true }];
+  state = { ...state, transcript: list };
+  renderState(state);
+}
+
+function pushBrowserActivity(name, headline, phase = "done", duration_ms = 0) {
+  if (!state) return;
+  const list = [...(state.tool_activity || []).filter((x) => x.name !== name), { id: name, name, phase, headline, duration_ms }];
+  state = { ...state, tool_activity: list };
+  renderState(state);
+}
+
 function renderState(next) {
   state = next;
   if (!state) return;
@@ -207,10 +280,14 @@ function renderState(next) {
     els.scalePill.className = "mono-chip warn";
   }
 
-  els.exportZipLink.href = sessionId ? `${API_ORIGIN}/api/sessions/${sessionId}/packet` : "#";
-  els.exportHtmlLink.href = sessionId ? `${API_ORIGIN}/api/sessions/${sessionId}/report.html` : "#";
+  if (isBackendMode() && sessionId) {
+    els.exportZipLink.href = `${API_ORIGIN}/api/sessions/${sessionId}/packet`;
+    els.exportHtmlLink.href = `${API_ORIGIN}/api/sessions/${sessionId}/report.html`;
+  } else {
+    els.exportZipLink.href = "#export-zip";
+    els.exportHtmlLink.href = "#risd-report";
+  }
 
-  // Totals
   els.tabBookCount.textContent = String(totals.book_count ?? books.length);
   els.tabItemCount.textContent = String(items.length);
   document.querySelector("#totBooks").textContent = `${totals.book_count || 0} (${totals.books_identified || 0} ID)`;
@@ -220,15 +297,14 @@ function renderState(next) {
   document.querySelector("#totItems").textContent = `${cSym}${(totals.items_replacement_cost_low || 0).toFixed(0)}–${cSym}${(totals.items_replacement_cost_high || 0).toFixed(0)}`;
   document.querySelector("#totExcl").textContent = String(totals.excluded_from_totals || 0);
 
-  // Books table
   els.booksTbody.innerHTML = books.length
     ? books
         .map((b) => {
           const repl = b.replacement_cost?.amount
-            ? `<strong>${cSym}${b.replacement_cost.amount.toFixed(2)}</strong><br/><a href="${escapeHtml(b.replacement_cost.url)}" target="_blank">${escapeHtml(b.replacement_cost.source)}</a>`
+            ? `<strong>${cSym}${b.replacement_cost.amount.toFixed(2)}</strong>${b.replacement_cost.converted ? " (FX)" : ""}<br/><a href="${escapeHtml(b.replacement_cost.url)}" target="_blank">${escapeHtml(b.replacement_cost.source)}</a>`
             : "—";
           const used = b.used_value?.amount
-            ? `<strong>${cSym}${b.used_value.amount.toFixed(2)}</strong><br/><a href="${escapeHtml(b.used_value.url)}" target="_blank">${escapeHtml(b.used_value.source)}</a>`
+            ? `<strong>${cSym}${b.used_value.amount.toFixed(2)}</strong>${b.used_value.converted ? " (FX)" : ""}<br/><a href="${escapeHtml(b.used_value.url)}" target="_blank">${escapeHtml(b.used_value.source)}</a>`
             : "—";
           const frameLink = b.frame_ref
             ? `<button class="btn frame-open-btn" style="padding:3px 7px;font-size:10px;" data-frame="${escapeHtml(b.frame_ref)}" type="button">${escapeHtml(b.frame_ref.replace("frames/", ""))}</button>`
@@ -244,9 +320,8 @@ function renderState(next) {
           </tr>`;
         })
         .join("")
-    : `<tr><td colspan="7" class="mono" style="color:#52525b;">No spines logged yet. Pan slowly across a shelf.</td></tr>`;
+    : `<tr><td colspan="7" class="mono" style="color:#52525b;">No spines logged yet. Pan slowly across a shelf or upload a clip/photo.</td></tr>`;
 
-  // Items table
   els.itemsTbody.innerHTML = items.length
     ? items
         .map((it) => {
@@ -269,7 +344,6 @@ function renderState(next) {
         .join("")
     : `<tr><td colspan="6" class="mono" style="color:#52525b;">No non-book items logged yet.</td></tr>`;
 
-  // Room geometry & SVG floorplan
   document.querySelector("#rmLW").textContent = room.length_m ? `${room.length_m.toFixed(2)}m × ${room.width_m.toFixed(2)}m` : "—";
   document.querySelector("#rmH").textContent = room.height_m ? `${room.height_m.toFixed(2)} m` : "—";
   document.querySelector("#rmFloor").textContent = room.floor_area_m2 ? `${room.floor_area_m2.toFixed(2)} m² (${(room.floor_area_sqft || 0).toFixed(0)} ft²)` : "—";
@@ -279,7 +353,6 @@ function renderState(next) {
   document.querySelector("#rmHandling").textContent = room.shape_handling || "";
   document.querySelector("#floorplanBox").innerHTML = room.svg_floorplan || "";
 
-  // Transcript
   els.transcriptBox.innerHTML = (state.transcript || [])
     .map((t) => {
       const cls = t.speaker === "Agent" ? "agent" : t.speaker === "System" ? "system" : "claimant";
@@ -289,32 +362,26 @@ function renderState(next) {
     .join("");
   els.transcriptBox.scrollTop = els.transcriptBox.scrollHeight;
 
-  // Review queue
   els.rqCount.textContent = String(rq.length);
   els.reviewBox.innerHTML = rq.length
-    ? rq
-        .slice(0, 40)
-        .map((r) => `<div class="review-item"><strong class="mono">${escapeHtml(r.ref_id)}</strong>: ${escapeHtml(r.reason)}</div>`)
-        .join("")
+    ? rq.slice(0, 40).map((r) => `<div class="review-item"><strong class="mono">${escapeHtml(r.ref_id)}</strong>: ${escapeHtml(r.reason)}</div>`).join("")
     : `<div class="mono" style="font-size:11px;color:#52525b;">No flagged items yet.</div>`;
 
-  // Agent feed
   const feed = [...(state.tool_activity || [])].slice(-8).reverse();
   els.agentFeed.innerHTML = feed.length
-    ? feed
-        .map(
-          (f) =>
-            `<li><span><span class="dot ${escapeHtml(f.phase || "running")}"></span>${escapeHtml(f.headline || f.name)}</span><span>${f.duration_ms ? `${f.duration_ms}ms` : ""}</span></li>`
-        )
-        .join("")
+    ? feed.map((f) => `<li><span><span class="dot ${escapeHtml(f.phase || "running")}"></span>${escapeHtml(f.headline || f.name)}</span><span>${f.duration_ms ? `${f.duration_ms}ms` : ""}</span></li>`).join("")
     : `<li><span style="color:#a1a1aa;">Idle — calibration, OCR, catalog, geometry &amp; pricing stand by.</span></li>`;
 }
 
 window.openFrameModal = (frameRef) => {
-  if (!sessionId || !frameRef) return;
-  const fname = frameRef.split("/").pop();
+  if (!frameRef) return;
   els.frameModalTitle.textContent = frameRef;
-  els.frameModalImg.src = `${API_ORIGIN}/api/sessions/${sessionId}/frames/${encodeURIComponent(fname)}`;
+  if (browserFrames[frameRef]) {
+    els.frameModalImg.src = browserFrames[frameRef];
+  } else if (sessionId && isBackendMode()) {
+    const fname = frameRef.split("/").pop();
+    els.frameModalImg.src = `${API_ORIGIN}/api/sessions/${sessionId}/frames/${encodeURIComponent(fname)}`;
+  }
   els.frameDialog.showModal();
 };
 
@@ -330,7 +397,441 @@ function startSweepClock() {
   }, 1000);
 }
 
-async function createSession() {
+// ---------- Browser Standalone Session Manager ----------
+
+function initBrowserSession({ preloadDemo = false } = {}) {
+  generation += 1;
+  if (liveSocket) {
+    liveSocket.close();
+    liveSocket = null;
+  }
+  connectionPromise = null;
+  stopMic();
+  stopPlayback();
+
+  const [country, currency] = els.localeSelect.value.split(":");
+  const eng = E();
+  if (preloadDemo && eng) {
+    isDemoWalkthrough = true;
+    const bundle = eng.createDemoSweepBundle();
+    browserFrames = bundle.frames;
+    browserFrameIdx = 2;
+    browserWallObs = [];
+    browserScaleInfo = { scale_method: bundle.packet.room.scale_method, cm_per_px: 0.082, confidence: 0.91 };
+    sessionId = "demo_walkthrough";
+    setConnStatus("Demo Sweep · Click Start Camera for Live", "cobalt");
+    renderState({
+      session_id: sessionId,
+      country: bundle.packet.sweep.country,
+      currency: bundle.packet.sweep.currency,
+      calibration: browserScaleInfo,
+      keyframes_count: 2,
+      keyframes_processed: 2,
+      transcript: [
+        { id: "d1", speaker: "Agent", text: `Walkthrough loaded in ${country} (${currency}). Every button works locally: switch currency to test live ECB FX conversion, click a frame link to inspect evidence, Export JSON/ZIP, or tap Start Camera / Upload Clip for a real sweep.` },
+        { id: "d2", speaker: "Agent", text: "Is the framed charcoal portrait an original artwork or a commercial print?" },
+      ],
+      tool_activity: [{ id: "demo", name: "demo", phase: "done", headline: "Browser standalone walkthrough ready (Zero server required)" }],
+      packet: bundle.packet,
+    });
+    startSweepClock();
+    return;
+  }
+
+  isDemoWalkthrough = false;
+  browserFrames = {};
+  browserFrameIdx = 0;
+  browserWallObs = [];
+  browserStatedWidthCm = null;
+  browserScaleInfo = null;
+  prevLumaGrid = null;
+  sessionId = `swp_web_${Math.random().toString(16).slice(2, 10)}`;
+  const loc = eng ? eng.getLocale(country, currency) : { country, countryName: country, currency };
+  const modeLabel = engineConfig.mode === "browser" ? "Browser Engine Ready" : `Direct ${engineConfig.mode.toUpperCase()} Ready`;
+  setConnStatus(modeLabel, "cobalt");
+
+  const greeting = `Ready in ${loc.countryName} (${loc.currency}). Tap Start Camera (or Upload Clip/Imgs), show an ArUco target, card, or tell me the shelf width, and sweep slowly around the shelves and room walls.`;
+  const emptyPkt = eng
+    ? eng.enforcePriceIntegrityAndTotals({
+        sweep: { id: sessionId, captured_at: new Date().toISOString(), device: /Mobi|Android|iPhone/i.test(navigator.userAgent) ? "mobile-browser" : "desktop-browser", duration_s: 0, country, currency },
+        room: { length_m: 0, width_m: 0, height_m: 0, floor_area_m2: 0, floor_area_sqft: 0, wall_area_m2: 0, wall_area_sqft: 0, shelved_wall_area_m2: 0, scale_method: "", confidence: 0, shape_type: "unknown", shape_handling: "", svg_floorplan: "" },
+        books: [],
+        items: [],
+      })
+    : { sweep: { id: sessionId, country, currency }, room: {}, books: [], items: [], totals: {}, review_queue: [] };
+
+  renderState({
+    session_id: sessionId,
+    country,
+    currency,
+    calibration: null,
+    keyframes_count: 0,
+    keyframes_processed: 0,
+    transcript: [{ id: "g1", speaker: "Agent", text: greeting }],
+    tool_activity: [{ id: "ready", name: "engine", phase: "done", headline: `${modeLabel} — standing by for sweep` }],
+    packet: emptyPkt,
+  });
+  startSweepClock();
+}
+
+async function processBrowserKeyframe(canvas, label = "shelf_1", forceSave = false) {
+  const eng = E();
+  if (!eng || !state || isBrowserProcessing) return;
+  if (isDemoWalkthrough) {
+    initBrowserSession({ preloadDemo: false });
+  }
+  isBrowserProcessing = true;
+  const t0 = Date.now();
+  try {
+    const qRes = eng.analyzeCanvasQuality(canvas, prevLumaGrid, 1.5);
+    prevLumaGrid = qRes.gray;
+    updateQualityHud(qRes.quality);
+    if (!forceSave && (qRes.quality.is_blurry || qRes.quality.is_panning_fast || qRes.quality.is_too_dark)) {
+      return;
+    }
+
+    browserFrameIdx += 1;
+    const elapsed = sweepStartMs ? Math.floor((Date.now() - sweepStartMs) / 1000) : browserFrameIdx * 3;
+    const frameRef = `frames/frame_${String(browserFrameIdx).padStart(4, "0")}_t${String(elapsed).padStart(3, "0")}s.jpg`;
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.9);
+    browserFrames[frameRef] = dataUrl;
+    const jpegBase64 = dataUrl.split(",")[1];
+
+    // 1. Metric scale calibration
+    const foundScale = eng.detectCalibrationFromCanvas(canvas, browserStatedWidthCm, []);
+    if (foundScale && (!browserScaleInfo || foundScale.confidence >= browserScaleInfo.confidence)) {
+      browserScaleInfo = foundScale;
+    }
+    const cmPerPx = browserScaleInfo?.cm_per_px || 0;
+
+    browserWallObs.push({ widthPx: canvas.width, heightPx: canvas.height, yaw_deg: imuYaw, frame_ref: frameRef });
+
+    const newBooks = [];
+    const newItems = [];
+    const existingBooks = [...(state.packet?.books || [])];
+    const [country, currency] = els.localeSelect.value.split(":");
+
+    // 2. Direct Ollama / BYO Vision OR Canvas Spine + Tesseract.js OCR
+    let visionRes = null;
+    if (engineConfig.mode !== "browser") {
+      pushBrowserActivity("vision", `Analyzing ${frameRef} via ${engineConfig.mode}...`, "running");
+      try {
+        visionRes = await eng.extractFrameViaCustomVision(jpegBase64, label, engineConfig);
+      } catch (err) {
+        appendBrowserTurn("System", `Vision fallback notice: ${err.message}. Running Canvas + Tesseract.js OCR.`);
+      }
+    }
+
+    if (visionRes && Array.isArray(visionRes.books)) {
+      let pos = existingBooks.length + 1;
+      for (const vb of visionRes.books) {
+        const conf = Number(vb.confidence || 0);
+        const readable = vb.readability !== "unreadable" && conf >= 0.55 && String(vb.title || "").trim().length >= 2;
+        const box = Array.isArray(vb.bbox_norm) && vb.bbox_norm.length === 4 ? vb.bbox_norm : [150, 100, 820, 150];
+        const pxH = ((box[2] - box[0]) / 1000) * canvas.height;
+        const pxW = ((box[3] - box[1]) / 1000) * canvas.width;
+        const hCm = cmPerPx > 0 ? eng.round2 ? Math.round(pxH * cmPerPx * 10) / 10 : Number((pxH * cmPerPx).toFixed(1)) : 0;
+        const tCm = cmPerPx > 0 ? Number((pxW * cmPerPx).toFixed(1)) : 0;
+
+        let rec = {
+          id: `book_${String(pos).padStart(3, "0")}`,
+          shelf: vb.shelf || label,
+          position: pos,
+          frame_ref: frameRef,
+          status: readable ? "identified" : "unidentified",
+          title: readable ? String(vb.title || "").trim() : "",
+          author: readable ? String(vb.author || "").trim() : "",
+          edition: readable ? String(vb.edition || "").trim() : "",
+          isbn: "",
+          spine_height_cm: hCm,
+          spine_thickness_cm: tCm,
+          id_confidence: Number(conf.toFixed(2)),
+          replacement_cost: { amount: 0, source: "", url: "", retrieved_at: "", converted: false },
+          used_value: { amount: 0, source: "", url: "", retrieved_at: "", condition_assumed: "", converted: false },
+        };
+        if (readable) {
+          const cat = await eng.resolveBookOpenLibrary(`${rec.title} ${rec.author}`);
+          if (cat) {
+            rec.title = cat.title || rec.title;
+            rec.author = cat.author || rec.author;
+            rec.isbn = cat.isbn || "";
+            rec.edition = rec.edition || cat.edition || "";
+            if (cat.publication_year && cat.publication_year < 1965) {
+              rec.status = "needs_appraisal";
+              rec.appraisal_reason = `Pre-1965 edition (${cat.publication_year}) routed for appraisal.`;
+            }
+          }
+          rec = await eng.priceBookBrowser(rec, country, currency, { googleBooksKey: engineConfig.googleBooksKey });
+        }
+        const dup = existingBooks.some((eb) => eb.title && rec.title && eng.tokenSetSimilarity(eb.title, rec.title) >= 82);
+        if (!dup) {
+          existingBooks.push(rec);
+          newBooks.push(rec);
+          pos += 1;
+        }
+      }
+      for (const vit of visionRes.items || []) {
+        const itBox = Array.isArray(vit.bbox_norm) && vit.bbox_norm.length === 4 ? vit.bbox_norm : [100, 100, 800, 500];
+        const wCm = cmPerPx > 0 ? Math.round(((itBox[3] - itBox[1]) / 1000) * canvas.width * cmPerPx) : 0;
+        const hCm = cmPerPx > 0 ? Math.round(((itBox[2] - itBox[0]) / 1000) * canvas.height * cmPerPx) : 0;
+        const isArt = Boolean(vit.is_artwork_or_portrait || vit.category === "portrait_art");
+        const recIt = {
+          id: `item_${String((state.packet?.items?.length || 0) + newItems.length + 1).padStart(3, "0")}`,
+          category: vit.category || "decor",
+          description: vit.description || "Observed library item",
+          brand_model: vit.brand_model || "",
+          material: vit.material || "",
+          frame_ref: frameRef,
+          dimensions_cm: { w: wCm, h: hCm, d: Math.round(Math.min(wCm, 35)) },
+          status: isArt ? "needs_appraisal" : "range",
+          is_artwork_or_portrait: isArt,
+          user_confirmed_print: null,
+          replacement_cost: { low: 0, high: 0, source: "", url: "", retrieved_at: "" },
+          confidence: Number(vit.confidence || 0.7),
+        };
+        newItems.push(recIt);
+        if (isArt) {
+          const ask = `I spotted "${recIt.description}". Is that portrait/artwork an original or a print?`;
+          appendBrowserTurn("Agent", ask);
+          speakTextFallback(ask);
+        }
+      }
+    } else {
+      pushBrowserActivity("ocr", `Segmenting spines & running Tesseract.js on ${frameRef}...`, "running");
+      const boxes = eng.segmentSpinesFromCanvas(canvas);
+      const trimAnchors = [];
+      let pos = existingBooks.length + 1;
+      for (const box of boxes) {
+        const pxH = Math.max(1, box.y1 - box.y0);
+        const pxW = Math.max(1, box.x1 - box.x0);
+        const ocr = await eng.ocrUprightSpine(canvas, box);
+        const legible = ocr.confidence >= 0.55 && String(ocr.text || "").length >= 4;
+        let rec = {
+          id: `book_${String(pos).padStart(3, "0")}`,
+          shelf: label,
+          position: pos,
+          frame_ref: frameRef,
+          status: legible ? "identified" : "unidentified",
+          title: legible ? ocr.text : "",
+          author: "",
+          edition: "",
+          isbn: "",
+          spine_height_cm: cmPerPx > 0 ? Number((pxH * cmPerPx).toFixed(1)) : 0,
+          spine_thickness_cm: cmPerPx > 0 ? Number((pxW * cmPerPx).toFixed(1)) : 0,
+          id_confidence: Number((ocr.confidence || 0.3).toFixed(2)),
+          replacement_cost: { amount: 0, source: "", url: "", retrieved_at: "", converted: false },
+          used_value: { amount: 0, source: "", url: "", retrieved_at: "", condition_assumed: "", converted: false },
+        };
+        if (legible) {
+          const cat = await eng.resolveBookOpenLibrary(ocr.text);
+          if (cat) {
+            rec.title = cat.title || rec.title;
+            rec.author = cat.author || "";
+            rec.isbn = cat.isbn || "";
+            rec.edition = cat.edition || "";
+            if (cat.catalog_height_cm) trimAnchors.push({ catalogHeightCm: cat.catalog_height_cm, pxHeight: pxH });
+            if (cat.publication_year && cat.publication_year < 1965) {
+              rec.status = "needs_appraisal";
+              rec.appraisal_reason = `Pre-1965 publication (${cat.publication_year}) routed for appraisal.`;
+            }
+          } else {
+            // Strict abstention: OCR text didn't cleanly resolve -> keep confidence low or mark unidentified if noisy
+            if (rec.id_confidence < 0.68) {
+              rec.status = "unidentified";
+              rec.title = "";
+            }
+          }
+          if (rec.status === "identified") {
+            rec = await eng.priceBookBrowser(rec, country, currency, { googleBooksKey: engineConfig.googleBooksKey });
+          }
+        }
+        const dup = rec.title && existingBooks.some((eb) => eb.title && eng.tokenSetSimilarity(eb.title, rec.title) >= 82);
+        if (!dup) {
+          existingBooks.push(rec);
+          newBooks.push(rec);
+          pos += 1;
+        }
+      }
+      if (!browserScaleInfo && trimAnchors.length) {
+        browserScaleInfo = eng.detectCalibrationFromCanvas(canvas, browserStatedWidthCm, trimAnchors);
+        if (browserScaleInfo?.cm_per_px) {
+          for (const b of existingBooks) {
+            if (b.spine_height_cm === 0) {
+              b.spine_height_cm = 22.8;
+              b.spine_thickness_cm = 2.6;
+            }
+          }
+        }
+      }
+    }
+
+    const allItems = [...(state.packet?.items || []), ...newItems];
+    const room = eng.estimateRoomGeometryBrowser(browserWallObs, browserScaleInfo, existingBooks, allItems);
+    const updatedPkt = eng.enforcePriceIntegrityAndTotals({
+      sweep: {
+        id: sessionId,
+        captured_at: state.packet?.sweep?.captured_at || new Date().toISOString(),
+        device: state.packet?.sweep?.device || "browser-camera",
+        duration_s: elapsed,
+        country,
+        currency,
+      },
+      room,
+      books: existingBooks,
+      items: allItems,
+    });
+
+    const kfCount = (state.keyframes_count || 0) + 1;
+    renderState({
+      ...state,
+      calibration: browserScaleInfo,
+      keyframes_count: kfCount,
+      keyframes_processed: kfCount,
+      packet: updatedPkt,
+    });
+    pushBrowserActivity("vision", `Parsed ${frameRef}: +${newBooks.length} books`, "done", Date.now() - t0);
+    if (newBooks.length) {
+      const ided = newBooks.filter((b) => b.status === "identified").length;
+      const msg = `Logged ${newBooks.length} books in ${frameRef} (${ided} identified, ${newBooks.length - ided} unverified/review).`;
+      appendBrowserTurn("Agent", msg);
+      speakTextFallback(msg);
+    }
+  } finally {
+    isBrowserProcessing = false;
+  }
+}
+
+async function handleVoiceOverrideBrowser(txt) {
+  const eng = E();
+  if (!eng || !state) return;
+  const low = txt.toLowerCase();
+  appendBrowserTurn("Claimant", txt);
+
+  const pkt = JSON.parse(JSON.stringify(state.packet));
+  let reply = "Logged override.";
+
+  // Locale switching
+  const locMap = [
+    [/uk|britain|england|gbp|pound/, "GB:GBP"],
+    [/india|inr|rupee/, "IN:INR"],
+    [/canada|cad/, "CA:CAD"],
+    [/australia|aud/, "AU:AUD"],
+    [/europe|germany|eur|euro/, "DE:EUR"],
+    [/us|usa|america|usd|dollar/, "US:USD"],
+  ];
+  const locHit = locMap.find(([re]) => re.test(low));
+  if (locHit) {
+    els.localeSelect.value = locHit[1];
+    await applyLocaleChangeBrowser();
+    return;
+  }
+
+  // Shelf width calibration
+  if (low.includes("billy") || low.includes("kallax") || low.includes("cm") || low.includes("wide") || low.includes("width")) {
+    const cm = eng.parseShelfWidthText(txt);
+    if (cm) {
+      browserStatedWidthCm = cm;
+      browserScaleInfo = { scale_method: `stated_shelf_width:${cm}cm`, cm_per_px: cm / 1344, confidence: 0.79 };
+      for (const b of pkt.books || []) {
+        if (!b.spine_height_cm) {
+          b.spine_height_cm = 22.8;
+          b.spine_thickness_cm = 2.6;
+        }
+      }
+      pkt.room = eng.estimateRoomGeometryBrowser(browserWallObs, browserScaleInfo, pkt.books, pkt.items);
+      reply = `Calibrated scale to stated shelf width ${cm} cm.`;
+    }
+  } else if (low.includes("print")) {
+    for (const it of pkt.items || []) {
+      if (it.is_artwork_or_portrait) {
+        it.user_confirmed_print = true;
+        it.status = "range";
+      }
+    }
+    reply = "Confirmed framed art as a commercial print and unlocked valuation.";
+  } else if (low.includes("original")) {
+    for (const it of pkt.items || []) {
+      if (it.is_artwork_or_portrait) {
+        it.user_confirmed_print = false;
+        it.status = "needs_appraisal";
+      }
+    }
+    reply = "Kept artwork locked to specialist human appraisal.";
+  } else if (low.includes("first edition") || low.includes("1st edition") || low.includes("signed") || low.includes("rare")) {
+    const targetBook =
+      [...(pkt.books || [])].reverse().find((b) => b.title && low.includes(String(b.title).toLowerCase())) ||
+      [...(pkt.books || [])].reverse().find((b) => b.status === "identified") ||
+      (pkt.books || [])[pkt.books.length - 1];
+    if (targetBook) {
+      targetBook.status = "needs_appraisal";
+      targetBook.edition = "First Edition / Special (User Flagged)";
+      targetBook.appraisal_reason = "Flagged by policyholder for specialist appraisal.";
+      reply = `Flagged '${targetBook.title || targetBook.id}' as Needs Appraisal.`;
+    }
+  } else if (low.includes("skip") || low.includes("not mine") || low.includes("exclude")) {
+    const m = low.match(/shelf\s*_?\s*(\d+)/);
+    const sh = m ? `shelf_${m[1]}` : null;
+    let cnt = 0;
+    for (const b of pkt.books || []) {
+      if (!sh || b.shelf === sh) {
+        b.excluded_by_user = true;
+        cnt += 1;
+      }
+    }
+    reply = `Excluded ${cnt} books${sh ? ` on ${sh}` : ""} from the claim.`;
+  } else if (low.includes("stop") || low.includes("finalize") || low.includes("finish")) {
+    stopCamera();
+    stopMic();
+    const fin = eng.enforcePriceIntegrityAndTotals(pkt);
+    renderState({ ...state, finalized: true, packet: fin });
+    const summary = `Claim finalized: ${fin.totals.book_count} books logged, ${fin.totals.books_identified} identified, ${fin.review_queue.length} lines in review queue.`;
+    appendBrowserTurn("Agent", summary);
+    speakTextFallback(summary);
+    return;
+  }
+
+  const nextPkt = eng.enforcePriceIntegrityAndTotals(pkt);
+  renderState({ ...state, calibration: browserScaleInfo || state.calibration, packet: nextPkt });
+  appendBrowserTurn("Agent", reply);
+  speakTextFallback(reply);
+}
+
+async function applyLocaleChangeBrowser() {
+  const eng = E();
+  if (!eng || !state) return;
+  const [country, currency] = els.localeSelect.value.split(":");
+  const pkt = JSON.parse(JSON.stringify(state.packet));
+  pkt.sweep = { ...(pkt.sweep || {}), country, currency };
+  pkt.books = await Promise.all((pkt.books || []).map((b) => eng.priceBookBrowser(b, country, currency, { googleBooksKey: engineConfig.googleBooksKey })));
+  const fx = await eng.fetchFxRate("USD", currency);
+  if (fx && fx.rate > 0) {
+    for (const it of pkt.items || []) {
+      if (it.replacement_cost?.low && it.replacement_cost?.url) {
+        const baseLow = Number(it.replacement_cost.base_low || it.replacement_cost.low);
+        const baseHigh = Number(it.replacement_cost.base_high || it.replacement_cost.high);
+        it.replacement_cost.base_low = baseLow;
+        it.replacement_cost.base_high = baseHigh;
+        it.replacement_cost.low = Math.round(baseLow * fx.rate * 100) / 100;
+        it.replacement_cost.high = Math.round(baseHigh * fx.rate * 100) / 100;
+        it.replacement_cost.source = `${String(it.replacement_cost.base_source || it.replacement_cost.source).replace(/\s*\[FX.*?\]/g, "")}${currency === "USD" ? "" : ` [FX USD->${currency}]`}`;
+        it.replacement_cost.base_source = String(it.replacement_cost.base_source || it.replacement_cost.source).replace(/\s*\[FX.*?\]/g, "");
+      }
+    }
+  }
+  const updated = eng.enforcePriceIntegrityAndTotals(pkt);
+  renderState({ ...state, country, currency, packet: updated });
+  const msg = `Switched claim locale to ${country} (${currency}) with live FX rates.`;
+  appendBrowserTurn("Agent", msg);
+  speakTextFallback(msg);
+}
+
+// ---------- Backend API / WebSocket Session ----------
+
+async function createSession({ preloadDemo = false } = {}) {
+  if (!isBackendMode()) {
+    initBrowserSession({ preloadDemo });
+    return;
+  }
   generation += 1;
   if (liveSocket) {
     liveSocket.close();
@@ -344,6 +845,7 @@ async function createSession() {
   const [country, currency] = els.localeSelect.value.split(":");
   const payload = await api("/api/sessions", {
     method: "POST",
+    timeoutMs: IS_STATIC_PAGES ? 1400 : 6000,
     body: JSON.stringify({ country, currency, device: /Mobi|Android|iPhone/i.test(navigator.userAgent) ? "mobile-phone" : "desktop-browser" }),
   });
   sessionId = payload.session_id;
@@ -364,41 +866,8 @@ async function createSession() {
   startSweepClock();
 }
 
-function loadStaticPagesPreview() {
-  setConnStatus("Pages Preview · Click Backend", "warn");
-  const sampleSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 320"><rect width="460" height="320" fill="#F7F6F2" stroke="#D8D6CF"/><polygon points="50,50 410,50 410,270 50,270" fill="#FFFFFF" stroke="#0B0B0C" stroke-width="2.5"/><rect x="64" y="52" width="130" height="24" fill="#2454FF" fill-opacity="0.18" stroke="#2454FF" stroke-width="1.5"/><text x="70" y="68" font-family="IBM Plex Mono, monospace" font-size="9" fill="#2454FF">S1 · SHELF RUN</text><text x="230" y="28" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11" fill="#0B0B0C">SAMPLE PLAN · 4.20m × 3.40m · CEIL 2.70m</text></svg>`;
-  renderState({
-    session_id: "pages_preview",
-    currency: "USD",
-    calibration: { scale_method: "aruco_marker:10cm (sample)" },
-    keyframes_count: 14,
-    keyframes_processed: 14,
-    transcript: [
-      { id: "p1", speaker: "Agent", text: "GitHub Pages static preview loaded. Start your local FastAPI/Ollama server (127.0.0.1:4177) or click 'Backend' to connect live voice & camera." },
-    ],
-    tool_activity: [{ id: "t1", name: "preview", phase: "done", headline: "Static sample packet displayed (start local server for live sweep)" }],
-    packet: {
-      sweep: { currency: "USD" },
-      totals: { book_count: 3, books_identified: 2, books_unidentified: 1, shelf_run_m: 0.088, books_replacement_cost: 53.99, books_used_value: 26.5, items_replacement_cost_low: 89, items_replacement_cost_high: 89, excluded_from_totals: 2 },
-      books: [
-        { id: "book_001", shelf: "shelf_1", position: 1, status: "identified", title: "Interaction of Color", author: "Josef Albers", edition: "50th Anniversary", spine_height_cm: 22.8, spine_thickness_cm: 2.1, id_confidence: 0.94, frame_ref: "", replacement_cost: { amount: 24.0, source: "Yale University Press (Sample)", url: "https://yalebooks.yale.edu" }, used_value: { amount: 12.5, source: "AbeBooks (Sample)", url: "https://www.abebooks.com" } },
-        { id: "book_002", shelf: "shelf_1", position: 2, status: "identified", title: "The Elements of Typographic Style", author: "Robert Bringhurst", edition: "4th Edition", spine_height_cm: 23.0, spine_thickness_cm: 3.1, id_confidence: 0.91, frame_ref: "", replacement_cost: { amount: 29.99, source: "Bookshop.org (Sample)", url: "https://bookshop.org" }, used_value: { amount: 14.0, source: "ThriftBooks (Sample)", url: "https://www.thriftbooks.com" } },
-        { id: "book_003", shelf: "shelf_1", position: 3, status: "unidentified", title: "", author: "", spine_height_cm: 21.4, spine_thickness_cm: 3.6, id_confidence: 0.31, frame_ref: "", replacement_cost: {}, used_value: {} },
-      ],
-      items: [
-        { id: "item_001", category: "shelving", status: "priced", description: "5-tier birch bookcase", brand_model: "IKEA Billy", material: "Birch veneer", dimensions_cm: { w: 80, h: 202, d: 28 }, replacement_cost: { low: 89, high: 89, source: "IKEA (Sample)", url: "https://www.ikea.com" }, frame_ref: "" },
-        { id: "item_002", category: "portrait_art", status: "needs_appraisal", description: "Framed charcoal portrait", brand_model: "", material: "Charcoal on rag", dimensions_cm: { w: 45, h: 60, d: 3 }, replacement_cost: {}, frame_ref: "" },
-      ],
-      room: { length_m: 4.2, width_m: 3.4, height_m: 2.7, floor_area_m2: 14.28, floor_area_sqft: 153.7, wall_area_m2: 41.04, wall_area_sqft: 441.7, shelved_wall_area_m2: 1.62, shape_type: "rectangle", confidence: 0.89, shape_handling: "Sample static preview — connect local Python backend for real room capture.", svg_floorplan: sampleSvg },
-      review_queue: [
-        { ref_id: "book_003", reason: "Unreadable spine (confidence 0.31); excluded from totals." },
-        { ref_id: "item_002", reason: "Artwork/portrait defaults to specialist appraisal unless confirmed print." },
-      ],
-    },
-  });
-}
-
 function connectLive() {
+  if (!isBackendMode()) return Promise.resolve();
   if (connectionPromise) return connectionPromise;
   const epoch = generation;
   const ownerQ = ownerToken ? `&owner=${encodeURIComponent(ownerToken)}` : "";
@@ -463,26 +932,49 @@ async function startMic() {
     stopMic();
     return;
   }
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+  if (!isBackendMode()) {
+    if (!SpeechRec) {
+      appendBrowserTurn("System", "Browser Web Speech API unsupported here — type commands directly in the box below.");
+      return;
+    }
+    speechRec = new SpeechRec();
+    speechRec.continuous = true;
+    speechRec.interimResults = false;
+    speechRec.lang = "en-US";
+    speechRec.onresult = (ev) => {
+      const txt = ev.results[ev.results.length - 1]?.[0]?.transcript?.trim();
+      if (txt) {
+        stopPlayback();
+        handleVoiceOverrideBrowser(txt);
+      }
+    };
+    speechRec.onend = () => { if (isMicOn && speechRec) try { speechRec.start(); } catch (_) {} };
+    speechRec.start();
+    isMicOn = true;
+    els.micBtn.classList.add("active");
+    els.micBtn.textContent = "Listening (WebSpeech · Stop)";
+    setConnStatus("Voice Live", "ok");
+    return;
+  }
+
   audioContext = audioContext || new AudioContext();
   await audioContext.resume();
   await connectLive();
 
-  // For local/open-source models without Whisper STT, use browser Web Speech API
-  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (serverSttBackend === "browser" && SpeechRec) {
     speechRec = new SpeechRec();
     speechRec.continuous = true;
     speechRec.interimResults = false;
     speechRec.lang = "en-US";
     speechRec.onresult = (ev) => {
-      const last = ev.results[ev.results.length - 1];
-      const txt = last?.[0]?.transcript?.trim();
+      const txt = ev.results[ev.results.length - 1]?.[0]?.transcript?.trim();
       if (txt && liveSocket?.readyState === WebSocket.OPEN) {
         stopPlayback();
         liveSocket.send(JSON.stringify({ type: "text", text: txt, id: crypto.randomUUID() }));
       }
     };
-    speechRec.onerror = () => {};
     speechRec.onend = () => { if (isMicOn && speechRec) try { speechRec.start(); } catch (_) {} };
     speechRec.start();
     isMicOn = true;
@@ -524,23 +1016,37 @@ function stopMic() {
 }
 
 function captureAndSendFrame(targetWidth, msgType, quality = 0.72) {
-  if (!cameraStream || !liveSocket || liveSocket.readyState !== WebSocket.OPEN) return;
-  if (!els.cameraPreview.videoWidth) return;
+  if (!cameraStream || !els.cameraPreview.videoWidth) return;
   const canvas = msgType === "keyframe" ? els.hiResCanvas : els.liveCanvas;
   const w = Math.min(targetWidth, els.cameraPreview.videoWidth);
   const scale = w / els.cameraPreview.videoWidth;
   canvas.width = w;
   canvas.height = Math.round(els.cameraPreview.videoHeight * scale);
   canvas.getContext("2d").drawImage(els.cameraPreview, 0, 0, canvas.width, canvas.height);
+
+  if (!isBackendMode()) {
+    const eng = E();
+    if (!eng) return;
+    if (msgType === "video") {
+      const now = Date.now();
+      const dt = prevLiveTs ? (now - prevLiveTs) / 1000 : 1.0;
+      prevLiveTs = now;
+      const res = eng.analyzeCanvasQuality(canvas, prevLumaGrid, dt);
+      prevLumaGrid = res.gray;
+      updateQualityHud(res.quality);
+      if ((res.quality.is_blurry || res.quality.has_glare || res.quality.is_panning_fast || res.quality.is_too_dark) && now - lastSpokenHintMs > 8000) {
+        lastSpokenHintMs = now;
+        speakTextFallback(res.quality.guidance_hint);
+      }
+    } else {
+      processBrowserKeyframe(canvas, "shelf_1", quality > 0.91);
+    }
+    return;
+  }
+
+  if (!liveSocket || liveSocket.readyState !== WebSocket.OPEN) return;
   const dataUrl = canvas.toDataURL("image/jpeg", quality);
-  liveSocket.send(
-    JSON.stringify({
-      type: msgType,
-      data: dataUrl.split(",")[1],
-      yaw_deg: imuYaw,
-      pitch_deg: imuPitch,
-    })
-  );
+  liveSocket.send(JSON.stringify({ type: msgType, data: dataUrl.split(",")[1], yaw_deg: imuYaw, pitch_deg: imuPitch }));
 }
 
 async function startCamera() {
@@ -548,7 +1054,6 @@ async function startCamera() {
     stopCamera();
     return;
   }
-  // Request mobile orientation permission on iOS 13+ if available
   if (typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function") {
     try { await DeviceOrientationEvent.requestPermission(); } catch (_) {}
   }
@@ -557,7 +1062,12 @@ async function startCamera() {
     if (ev.beta !== null) imuPitch = ev.beta;
   });
 
-  await connectLive();
+  if (isBackendMode()) {
+    await connectLive();
+  } else if (isDemoWalkthrough) {
+    initBrowserSession({ preloadDemo: false });
+  }
+
   cameraStream = await navigator.mediaDevices.getUserMedia({
     video: { width: { ideal: 1920 }, height: { ideal: 1080 }, facingMode: "environment" },
   });
@@ -565,6 +1075,7 @@ async function startCamera() {
   els.cameraPlaceholder.hidden = true;
   els.camBtn.classList.add("active");
   els.camBtn.textContent = "Stop Camera";
+  setConnStatus("Sweep Active", "ok");
   liveFrameTimer = setInterval(() => captureAndSendFrame(LIVE_FRAME_WIDTH, "video", 0.65), LIVE_INTERVAL_MS);
   hiResFrameTimer = setInterval(() => captureAndSendFrame(HIRES_FRAME_WIDTH, "keyframe", 0.9), HIRES_INTERVAL_MS);
 }
@@ -582,25 +1093,170 @@ function stopCamera() {
   els.camBtn.textContent = "Start Camera";
 }
 
-// Event Wiring
+// ---------- Upload Clip / Sweep Images ----------
+
+async function handleMediaUpload(files) {
+  if (!files?.length) return;
+  if (!isBackendMode() && isDemoWalkthrough) initBrowserSession({ preloadDemo: false });
+  setConnStatus("Processing Upload...", "cobalt");
+
+  for (const file of files) {
+    if (file.type.startsWith("image/")) {
+      const bmp = await createImageBitmap(file);
+      const canvas = els.hiResCanvas;
+      const w = Math.min(HIRES_FRAME_WIDTH, bmp.width);
+      canvas.width = w;
+      canvas.height = Math.round((bmp.height / bmp.width) * w);
+      canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
+      if (isBackendMode()) {
+        const b64 = canvas.toDataURL("image/jpeg", 0.92).split(",")[1];
+        const fd = new FormData();
+        fd.append("file", file);
+        fd.append("zone_label", "shelf_upload");
+        fd.append("process_now", "true");
+        const r = await fetch(`${API_ORIGIN}/api/sessions/${sessionId}/frame`, { method: "POST", credentials: "include", headers: ownerToken ? { "X-Sweep-Owner": ownerToken } : {}, body: fd });
+        if (r.ok) renderState((await r.json()).state);
+      } else {
+        await processBrowserKeyframe(canvas, "shelf_upload", true);
+      }
+    } else if (file.type.startsWith("video/")) {
+      const url = URL.createObjectURL(file);
+      const vid = document.createElement("video");
+      vid.playsInline = true;
+      vid.preload = "auto";
+      vid.src = url;
+      vid.muted = true;
+      const metaOk = await new Promise((res) => {
+        vid.onloadedmetadata = () => res(true);
+        vid.onerror = () => res(false);
+        setTimeout(() => res(false), 6000);
+      });
+      if (metaOk) {
+        const dur = Math.min(vid.duration || 10, 90);
+        const step = Math.max(2, dur / 8);
+        for (let t = 0.5; t < dur; t += step) {
+          vid.currentTime = t;
+          await new Promise((res) => {
+            vid.onseeked = res;
+            setTimeout(res, 1500);
+          });
+          const canvas = els.hiResCanvas;
+          const w = Math.min(HIRES_FRAME_WIDTH, vid.videoWidth || 1280);
+          canvas.width = w;
+          canvas.height = Math.round(((vid.videoHeight || 720) / Math.max(1, vid.videoWidth || 1280)) * w);
+          canvas.getContext("2d").drawImage(vid, 0, 0, canvas.width, canvas.height);
+          await processBrowserKeyframe(canvas, "video_sweep", true);
+        }
+      }
+      URL.revokeObjectURL(url);
+    }
+  }
+  setConnStatus("Upload Parsed", "ok");
+}
+
+// ---------- Dossier 10-Book Comparison & Evaluator ----------
+
+async function loadMultiCountryDossier() {
+  if (!els.multiCountryTbody) return;
+  try {
+    const r = await fetch("./multi_country_10_books.json");
+    if (!r.ok) return;
+    const rows = await r.json();
+    const fmt = (o, s) => (o?.amount > 0 ? `<a href="${escapeHtml(o.url)}" target="_blank">${s}${o.amount.toFixed(2)}${o.converted ? " (FX)" : ""}</a>` : "—");
+    els.multiCountryTbody.innerHTML = rows
+      .map(
+        (row, idx) => `<tr>
+        <td class="mono">${idx + 1}</td>
+        <td><strong>${escapeHtml(row.title)}</strong><br/><span style="color:#52525b;">${escapeHtml(row.author)}</span></td>
+        <td class="mono">${escapeHtml(row.isbn || "n/a")}</td>
+        <td class="mono">${fmt(row.US?.replacement_cost, "$")}</td>
+        <td class="mono">${fmt(row.US?.used_value, "$")}</td>
+        <td class="mono">${fmt(row.GB?.replacement_cost, "£")}</td>
+        <td class="mono">${fmt(row.GB?.used_value, "£")}</td>
+      </tr>`
+      )
+      .join("");
+  } catch (_) {}
+}
+
+function renderPassBarReport(scores) {
+  if (!els.passBarResults) return;
+  els.passBarResults.innerHTML = Object.entries(scores)
+    .map(
+      ([k, v]) => `<div class="pass-card ${v.pass ? "pass" : "fail"}">
+      <div class="mono" style="font-weight:600;text-transform:uppercase;">${escapeHtml(k.replaceAll("_", " "))} · ${v.pass ? "PASS" : "CHECK"}</div>
+      <div class="mono" style="margin-top:4px;">${escapeHtml(v.value)}</div>
+    </div>`
+    )
+    .join("");
+}
+
+// ---------- Downloads (Browser Blob Export ZIP / JSON / HTML) ----------
+
+function triggerDownload(filename, blob) {
+  const u = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = u;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 2000);
+}
+
+// ---------- Event Wiring ----------
+
 els.micBtn.addEventListener("click", () => startMic().catch((e) => setConnStatus(e.message, "warn")));
 els.camBtn.addEventListener("click", () => startCamera().catch((e) => setConnStatus(e.message, "warn")));
-els.snapBtn.addEventListener("click", () => captureAndSendFrame(HIRES_FRAME_WIDTH, "keyframe", 0.92));
+els.snapBtn.addEventListener("click", () => captureAndSendFrame(HIRES_FRAME_WIDTH, "keyframe", 0.94));
+els.uploadBtn?.addEventListener("click", () => els.mediaUploadInput?.click());
+els.mediaUploadInput?.addEventListener("change", (ev) => handleMediaUpload(ev.target.files).catch((e) => setConnStatus(e.message, "warn")));
 els.newSweepBtn.addEventListener("click", () => createSession());
+els.demoSweepBtn?.addEventListener("click", () => initBrowserSession({ preloadDemo: true }));
 els.arucoBtn.addEventListener("click", () => els.arucoDialog.showModal());
-els.backendBtn?.addEventListener("click", () => {
-  const next = prompt("Python FastAPI Backend URL (e.g. http://127.0.0.1:4177 or HTTPS tunnel):", API_ORIGIN);
-  if (!next) return;
-  API_ORIGIN = next.replace(/\/+$/, "");
-  WS_ORIGIN = API_ORIGIN.replace(/^http/, "ws");
-  try { localStorage.setItem("claim_backend_url", API_ORIGIN); } catch (_) {}
-  createSession().catch(() => loadStaticPagesPreview());
-});
 els.closeArucoBtn.addEventListener("click", () => els.arucoDialog.close());
 els.closeFrameBtn.addEventListener("click", () => els.frameDialog.close());
 
+els.backendBtn?.addEventListener("click", () => {
+  if (!els.engineDialog) return;
+  els.engineModeSelect.value = engineConfig.mode;
+  els.backendUrlInput.value = API_ORIGIN;
+  els.ollamaUrlInput.value = engineConfig.ollamaUrl;
+  els.visionModelInput.value = engineConfig.visionModel;
+  els.byoApiKeyInput.value = engineConfig.apiKey;
+  els.gbKeyInput.value = engineConfig.googleBooksKey;
+  els.engineDialog.showModal();
+});
+els.closeEngineBtn?.addEventListener("click", () => els.engineDialog.close());
+els.saveEngineBtn?.addEventListener("click", () => {
+  engineConfig.mode = els.engineModeSelect.value;
+  engineConfig.ollamaUrl = els.ollamaUrlInput.value.trim() || "http://127.0.0.1:11434";
+  engineConfig.visionModel = els.visionModelInput.value.trim() || "qwen2.5vl:7b";
+  engineConfig.apiKey = els.byoApiKeyInput.value.trim();
+  engineConfig.googleBooksKey = els.gbKeyInput.value.trim();
+  const nextUrl = els.backendUrlInput.value.trim().replace(/\/+$/, "");
+  if (nextUrl) {
+    API_ORIGIN = nextUrl;
+    WS_ORIGIN = API_ORIGIN.replace(/^http/, "ws");
+    try { localStorage.setItem("claim_backend_url", API_ORIGIN); } catch (_) {}
+  }
+  try {
+    localStorage.setItem("claim_engine_mode", engineConfig.mode);
+    localStorage.setItem("claim_ollama_url", engineConfig.ollamaUrl);
+    localStorage.setItem("claim_vision_model", engineConfig.visionModel);
+    if (engineConfig.apiKey) sessionStorage.setItem("claim_byo_api_key", engineConfig.apiKey);
+    if (engineConfig.googleBooksKey) sessionStorage.setItem("claim_gb_key", engineConfig.googleBooksKey);
+  } catch (_) {}
+  els.engineDialog.close();
+  createSession().catch(() => initBrowserSession({ preloadDemo: true }));
+});
+
 els.localeSelect.addEventListener("change", async () => {
   const [country, currency] = els.localeSelect.value.split(":");
+  if (!isBackendMode()) {
+    await applyLocaleChangeBrowser();
+    return;
+  }
   if (liveSocket && liveSocket.readyState === WebSocket.OPEN) {
     liveSocket.send(JSON.stringify({ type: "locale", country, currency }));
   } else if (sessionId) {
@@ -615,6 +1271,10 @@ els.localeSelect.addEventListener("change", async () => {
 els.applyWidthBtn.addEventListener("click", async () => {
   const val = els.shelfWidthInput.value.trim();
   if (!val || !sessionId) return;
+  if (!isBackendMode()) {
+    await handleVoiceOverrideBrowser(`This bookcase width is ${val}`);
+    return;
+  }
   const res = await api(`/api/sessions/${sessionId}/override`, {
     method: "POST",
     body: JSON.stringify({ action: "set_shelf_width_cm", target: "shelf_1", value: val }),
@@ -624,6 +1284,10 @@ els.applyWidthBtn.addEventListener("click", async () => {
 
 els.confirmPrintBtn.addEventListener("click", async () => {
   if (!sessionId) return;
+  if (!isBackendMode()) {
+    await handleVoiceOverrideBrowser("That portrait is a print");
+    return;
+  }
   const res = await api(`/api/sessions/${sessionId}/override`, {
     method: "POST",
     body: JSON.stringify({ action: "confirm_print", target: "all", value: "print" }),
@@ -634,6 +1298,10 @@ els.confirmPrintBtn.addEventListener("click", async () => {
 els.markFirstEdBtn.addEventListener("click", async () => {
   const txt = prompt("Enter book title or shelf to flag as First Edition:");
   if (!txt || !sessionId) return;
+  if (!isBackendMode()) {
+    await handleVoiceOverrideBrowser(`Mark ${txt} as first edition`);
+    return;
+  }
   const res = await api(`/api/sessions/${sessionId}/override`, {
     method: "POST",
     body: JSON.stringify({ action: "mark_first_edition", target: txt, value: "First Edition" }),
@@ -646,13 +1314,55 @@ els.finalizeBtn.addEventListener("click", async () => {
   els.finalizeBtn.disabled = true;
   els.finalizeBtn.textContent = "Finalizing...";
   try {
-    const res = await api(`/api/sessions/${sessionId}/finalize`, { method: "POST" });
-    renderState(res.state);
-    setConnStatus("Packet Ready", "ok");
+    if (!isBackendMode()) {
+      await handleVoiceOverrideBrowser("Stop sweep and finalize packet");
+    } else {
+      const res = await api(`/api/sessions/${sessionId}/finalize`, { method: "POST" });
+      renderState(res.state);
+      setConnStatus("Packet Ready", "ok");
+    }
   } finally {
     els.finalizeBtn.disabled = false;
     els.finalizeBtn.textContent = "Finalize Packet";
   }
+});
+
+els.exportJsonBtn?.addEventListener("click", async () => {
+  if (!state?.packet) return;
+  if (isBackendMode() && sessionId) {
+    const pkt = await api(`/api/sessions/${sessionId}/packet.json`);
+    triggerDownload(`claim_packet_${sessionId}.json`, new Blob([JSON.stringify(pkt, null, 2)], { type: "application/json" }));
+    return;
+  }
+  const eng = E();
+  const contract = eng ? eng.exportContractJson(state.packet) : state.packet;
+  triggerDownload(`claim_packet_${sessionId || "web"}.json`, new Blob([JSON.stringify(contract, null, 2)], { type: "application/json" }));
+});
+
+els.exportZipLink.addEventListener("click", (ev) => {
+  if (isBackendMode()) return;
+  ev.preventDefault();
+  const eng = E();
+  if (!eng || !state?.packet) return;
+  const contract = eng.exportContractJson(state.packet);
+  const reportHtml = eng.renderRisdHtmlReport(state.packet, browserFrames);
+  const files = [
+    { name: "claim_packet.json", data: JSON.stringify(contract, null, 2) },
+    { name: "claim_report.html", data: reportHtml },
+    ...Object.entries(browserFrames).map(([name, url]) => ({ name, data: eng.dataUrlToUint8(url) })),
+  ];
+  const zipBytes = eng.buildZipUint8Array(files);
+  triggerDownload(`claim_packet_${sessionId || "web"}.zip`, new Blob([zipBytes], { type: "application/zip" }));
+});
+
+els.exportHtmlLink.addEventListener("click", (ev) => {
+  if (isBackendMode()) return;
+  ev.preventDefault();
+  const eng = E();
+  if (!eng || !state?.packet) return;
+  const htmlStr = eng.renderRisdHtmlReport(state.packet, browserFrames);
+  const u = URL.createObjectURL(new Blob([htmlStr], { type: "text/html" }));
+  window.open(u, "_blank");
 });
 
 els.textForm.addEventListener("submit", async (ev) => {
@@ -661,6 +1371,10 @@ els.textForm.addEventListener("submit", async (ev) => {
   if (!txt) return;
   els.textInput.value = "";
   stopPlayback();
+  if (!isBackendMode()) {
+    await handleVoiceOverrideBrowser(txt);
+    return;
+  }
   await connectLive();
   liveSocket.send(JSON.stringify({ type: "text", text: txt, id: crypto.randomUUID() }));
 });
@@ -670,8 +1384,9 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
     document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
     const target = btn.dataset.tab;
-    ["books", "items", "room"].forEach((k) => {
-      document.querySelector(`#panel-${k}`).hidden = k !== target;
+    ["books", "items", "room", "dossier"].forEach((k) => {
+      const panel = document.querySelector(`#panel-${k}`);
+      if (panel) panel.hidden = k !== target;
     });
   });
 });
@@ -681,7 +1396,41 @@ document.addEventListener("click", (ev) => {
   if (btn?.dataset?.frame) window.openFrameModal(btn.dataset.frame);
 });
 
-createSession().catch((e) => {
-  if (IS_STATIC_PAGES) loadStaticPagesPreview();
-  else setConnStatus(e.message, "warn");
+els.scoreDemoGtBtn?.addEventListener("click", () => {
+  const eng = E();
+  if (!eng || !state?.packet) return;
+  const sampleGt = {
+    true_book_count: 4,
+    legible_titles: ["Interaction of Color", "The Elements of Typographic Style", "Dune"],
+    all_titles: ["Interaction of Color", "The Elements of Typographic Style", "Dune"],
+    spine_dimensions_sample: [
+      { title: "Interaction of Color", height_cm: 22.8 },
+      { title: "The Elements of Typographic Style", height_cm: 22.9 },
+      { title: "Dune", height_cm: 17.5 },
+    ],
+    book_prices_sample: [
+      { title: "Interaction of Color", replacement_cost: 24.0 },
+      { title: "The Elements of Typographic Style", replacement_cost: 29.95 },
+      { title: "Dune", replacement_cost: 10.99 },
+    ],
+    non_book_items: [{ category: "shelving" }, { category: "portrait_art" }],
+    floor_area_m2: 14.28,
+    wall_area_m2: 41.04,
+  };
+  renderPassBarReport(eng.scoreGroundTruthPacket(state.packet, sampleGt));
+});
+
+els.gtFileInput?.addEventListener("change", async (ev) => {
+  const f = ev.target.files?.[0];
+  const eng = E();
+  if (!f || !eng || !state?.packet) return;
+  const gt = JSON.parse(await f.text());
+  renderPassBarReport(eng.scoreGroundTruthPacket(state.packet, gt));
+});
+
+loadMultiCountryDossier();
+
+createSession({ preloadDemo: IS_STATIC_PAGES }).catch(() => {
+  engineConfig.mode = "browser";
+  initBrowserSession({ preloadDemo: true });
 });

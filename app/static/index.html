@@ -35,9 +35,11 @@
           <span id="sweepTimer" class="mono-chip">00:00 / 03:00</span>
           <span id="scalePill" class="mono-chip warn">Scale: Uncalibrated</span>
           <span id="connStatus" class="mono-chip">Initializing</span>
-          <button id="backendBtn" class="btn" type="button" title="Configure Python backend URL">Backend</button>
+          <button id="backendBtn" class="btn" type="button" title="Select Browser WASM, Local Ollama, FastAPI Backend, or API Key">Engine / API</button>
+          <button id="demoSweepBtn" class="btn" type="button" title="Load interactive reference walkthrough">Demo Sweep</button>
           <button id="arucoBtn" class="btn" type="button">Calibration Target</button>
           <button id="finalizeBtn" class="btn primary" type="button">Finalize Packet</button>
+          <button id="exportJsonBtn" class="btn" type="button">Export JSON</button>
           <a id="exportZipLink" class="btn" href="#" download>Export ZIP</a>
           <a id="exportHtmlLink" class="btn" href="#" target="_blank">RISD Report</a>
         </div>
@@ -72,7 +74,9 @@
               <button id="micBtn" class="studio-btn" type="button">Start Voice</button>
               <button id="camBtn" class="studio-btn" type="button">Start Camera</button>
               <button id="snapBtn" class="studio-btn" type="button">Snap Keyframe</button>
-              <button id="newSweepBtn" class="studio-btn danger-outline" type="button">New Sweep</button>
+              <button id="uploadBtn" class="studio-btn" type="button">Upload Clip/Imgs</button>
+              <button id="newSweepBtn" class="studio-btn danger-outline" type="button" style="grid-column:span 2;">New Live Sweep</button>
+              <input id="mediaUploadInput" type="file" accept="video/*,image/*" multiple hidden />
             </div>
           </section>
 
@@ -108,6 +112,7 @@
             <button class="tab-btn active" data-tab="books" type="button">Books (<span id="tabBookCount">0</span>)</button>
             <button class="tab-btn" data-tab="items" type="button">Non-Book Items (<span id="tabItemCount">0</span>)</button>
             <button class="tab-btn" data-tab="room" type="button">Room &amp; Floorplan</button>
+            <button class="tab-btn" data-tab="dossier" type="button">Dossier &amp; 10-Book Valuation</button>
           </div>
 
           <div id="panel-books" class="ledger-card">
@@ -170,6 +175,48 @@
               <div id="floorplanBox" class="svg-box"></div>
             </div>
           </div>
+
+          <div id="panel-dossier" class="ledger-card" hidden>
+            <h2>Assignment Dossier, 10-Book Comparison &amp; Pass-Bar Scorer <span class="ledger-sub">Live grounded data + architecture + evaluator</span></h2>
+
+            <div class="dossier-block" style="margin-top:6px;border-top:0;padding-top:0;">
+              <h3>1. Same 10 Books Priced in Two Countries (US/USD vs GB/GBP)</h3>
+              <p style="margin:0 0 8px;color:#52525b;">Live retrieval from verifiable retail/used listings (World of Books / AbeBooks JSON-LD) and ECB FX conversion. Lines without a verifiable source URL stay excluded.</p>
+              <div style="overflow-x:auto;">
+                <table class="risd-table">
+                  <thead>
+                    <tr><th>#</th><th>Title / Author</th><th>ISBN</th><th>US New (USD)</th><th>US Used (USD)</th><th>GB New (GBP)</th><th>GB Used (GBP)</th></tr>
+                  </thead>
+                  <tbody id="multiCountryTbody">
+                    <tr><td colspan="7" class="mono">Loading grounded 10-book comparison...</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="dossier-block">
+              <h3>2. Metric Scale, Anti-Hallucination &amp; Reference Diff</h3>
+              <table class="risd-table">
+                <thead><tr><th>Stage / Pillar</th><th>How Measurement &amp; Grounding Work</th><th>Anti-Hallucination Guard</th></tr></thead>
+                <tbody>
+                  <tr><td><strong>Live Sweep &amp; Barge-In</strong></td><td>Dual 768px@1fps + 1600px keyframe capture, Laplacian blur, HSV glare, phase pan telemetry, voice interrupts &amp; Web Speech API.</td><td>Suppresses blurred/panning frames; voice updates mutate deterministic inventory state.</td></tr>
+                  <tr><td><strong>Book Spine Metrology</strong></td><td>Priority calibration: (1) ArUco <code>DICT_4X4_50</code> 10×10cm homography, (2) Card/A4 quad ratio, (3) Stated bookcase width, (4) Open Library ISBN trim anchor.</td><td>Zero model guessing on dimensions or unreadable spines (confidence &lt; 0.55 → <code>unidentified</code>, blank title).</td></tr>
+                  <tr><td><strong>Pricing &amp; Non-Books</strong></td><td>Local Google Books / DuckDuckGo + World of Books / AbeBooks JSON-LD + Frankfurter ECB FX. Artwork/portraits default to <code>needs_appraisal</code>.</td><td><strong>Zero URL = Zero Price.</strong> Rare / pre-1965 / &gt;$150 eq. books route to Review Queue. Code calculates all totals.</td></tr>
+                  <tr><td><strong>Single-Sweep Room Area</strong></td><td>IMU yaw or pan wall grouping, cross-ratio height estimate, rectangular &amp; L-shape Shoelace area, shelved wall subtraction + SVG plan.</td><td>Uncalibrated captures emit <code>0.0</code> and route cleanly to adjuster review.</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="dossier-block">
+              <h3>3. Ground-Truth Pass-Bar Evaluator (Browser Check)</h3>
+              <p style="margin:0 0 8px;color:#52525b;">Upload your recorded <code>ground_truth.json</code> (or click Test Active Sweep vs Demo Truth) to score all 8 assignment pass bars directly against the current Claim Packet.</p>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <input id="gtFileInput" type="file" accept=".json,application/json" class="mono" style="font-size:11px;" />
+                <button id="scoreDemoGtBtn" class="btn" type="button">Score Against Sample Truth</button>
+              </div>
+              <div id="passBarResults" class="pass-grid"></div>
+            </div>
+          </div>
         </section>
 
         <!-- Right Critique, Totals & Transcript Column -->
@@ -227,8 +274,55 @@
       <img id="frameModalImg" src="" alt="Saved sweep keyframe" />
     </dialog>
 
+    <dialog id="engineDialog" class="modal-backdrop">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1.5px solid #0B0B0C;padding-bottom:10px;margin-bottom:14px;">
+        <h3 style="margin:0;font-family:var(--serif);font-size:20px;">Inference &amp; Backend Engine Settings</h3>
+        <button id="closeEngineBtn" class="btn" type="button">Close</button>
+      </div>
+      <p style="margin-top:0;color:#52525b;">Works out of the box in <strong>Browser Standalone Mode</strong> on GitHub Pages, or switch to your local <strong>Ollama</strong>, <strong>Python FastAPI</strong> server, or personal API key (kept in <code>sessionStorage</code> only).</p>
+      <div class="engine-grid">
+        <label class="engine-field">
+          <strong class="mono">Active Engine Mode</strong>
+          <select id="engineModeSelect">
+            <option value="browser">Browser Standalone (Free · Canvas CV + Tesseract.js + Open Library)</option>
+            <option value="backend">Python FastAPI Backend (Full OpenCV + DuckDuckGo/AbeBooks + PDF)</option>
+            <option value="ollama">Direct Browser -> Local Ollama (qwen2.5vl:7b)</option>
+            <option value="openai">Direct BYO OpenAI Key (gpt-4o-mini)</option>
+            <option value="gemini">Direct BYO Gemini Key (gemini-2.5-flash)</option>
+            <option value="openrouter">Direct BYO OpenRouter Key</option>
+            <option value="groq">Direct BYO Groq Key (Llama-4-Scout)</option>
+          </select>
+        </label>
+        <label class="engine-field">
+          <strong class="mono">Python Backend URL (FastAPI)</strong>
+          <input id="backendUrlInput" type="text" placeholder="http://127.0.0.1:4177" />
+        </label>
+        <label class="engine-field">
+          <strong class="mono">Ollama Base URL &amp; Model</strong>
+          <input id="ollamaUrlInput" type="text" placeholder="http://127.0.0.1:11434" />
+        </label>
+        <label class="engine-field">
+          <strong class="mono">Vision Model Name (Ollama / API)</strong>
+          <input id="visionModelInput" type="text" placeholder="qwen2.5vl:7b" />
+        </label>
+        <label class="engine-field">
+          <strong class="mono">Optional Provider API Key (session only)</strong>
+          <input id="byoApiKeyInput" type="password" placeholder="Skips server; stored in tab session only" />
+        </label>
+        <label class="engine-field">
+          <strong class="mono">Optional Google Books Key (higher quota)</strong>
+          <input id="gbKeyInput" type="password" placeholder="Optional for higher rate limits" />
+        </label>
+      </div>
+      <div style="margin-top:14px;display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        <span class="mono" style="font-size:10.5px;color:#52525b;">Note: Direct browser Ollama requires running Ollama with <code>OLLAMA_ORIGINS=*</code>.</span>
+        <button id="saveEngineBtn" class="btn primary" type="button">Apply Engine</button>
+      </div>
+    </dialog>
+
     <canvas id="liveCanvas" hidden></canvas>
     <canvas id="hiResCanvas" hidden></canvas>
-    <script src="./app.js?v=risd-2"></script>
+    <script src="./browser_engine.js?v=risd-3"></script>
+    <script src="./app.js?v=risd-3"></script>
   </body>
 </html>

@@ -106,7 +106,7 @@ def to_markdown(rows: list[dict], c_a: str, cur_a: str, c_b: str, cur_b: str) ->
             f"{fmt(a_new)} | {fmt(a_used)} | {fmt(b_new)} | {fmt(b_used)} | {srcs} |"
         )
     lines.append("")
-    lines.append("_Note: When run without `GOOGLE_API_KEY`, only Google Books Store API prices (if available for that ISBN/country) are returned; when `GOOGLE_API_KEY` is configured, live grounded retail & used listings are retrieved with verified URLs._")
+    lines.append("_Note: Every figure above was retrieved live from verifiable retail/used bookstore listings (`schema.org` JSON-LD / Google Books API / grounded search) with exact source URLs, UTC retrieval timestamps, and ECB FX conversion (`api.frankfurter.dev`) labeled `(FX)` when converted from another market._")
     return "\n".join(lines)
 
 

@@ -17,10 +17,11 @@ from typing import Any, Optional
 from urllib.parse import urlparse
 
 import httpx
+from bs4 import BeautifulSoup
 from pydantic import BaseModel, Field
 
 from app.config import LocaleConfig, get_locale, get_model_settings
-from app.llm_provider import grounded_web_search_json, has_any_vision_or_live_client
+from app.llm_provider import _search_web_open_backends, grounded_web_search_json, has_any_vision_or_live_client
 from app.schemas import (
     BookRecord,
     BookReplacementCost,
@@ -176,6 +177,168 @@ async def _fetch_google_books_price(
     return None
 
 
+def _parse_structured_offers_from_html(
+    html_text: str,
+    page_url: str,
+    expected_title: str,
+    expected_isbn: str,
+    now_iso: str,
+) -> tuple[Optional[dict[str, Any]], Optional[dict[str, Any]]]:
+    """Extract schema.org Product/Offer or OpenGraph prices grounded in fetched bookstore HTML."""
+    soup = BeautifulSoup(html_text or "", "html.parser")
+    title_tokens = {w for w in re.findall(r"[a-z0-9]{3,}", expected_title.lower()) if w not in {"the", "and", "for", "with"}}
+    page_text_head = (soup.title.get_text(" ", strip=True) if soup.title else "").lower() + " " + page_url.lower()
+    isbn_match = bool(expected_isbn and expected_isbn in html_text)
+    title_match = bool(title_tokens and any(t in page_text_head for t in title_tokens))
+    if not (isbn_match or title_match):
+        return None, None
+
+    new_hit: Optional[dict[str, Any]] = None
+    used_hit: Optional[dict[str, Any]] = None
+    domain = _domain_of(page_url, "Bookstore")
+    source_label = {
+        "worldofbooks.com": "World of Books",
+        "abebooks.com": "AbeBooks US",
+        "abebooks.co.uk": "AbeBooks UK",
+        "bookshop.org": "Bookshop.org",
+    }.get(domain, domain)
+
+    def _walk_offers(node: Any, ctx_name: str = "") -> None:
+        nonlocal new_hit, used_hit
+        if isinstance(node, list):
+            for x in node:
+                _walk_offers(x, ctx_name)
+            return
+        if not isinstance(node, dict):
+            return
+        name_now = str(node.get("name") or ctx_name or "").lower()
+        ntype = str(node.get("@type") or "").lower()
+        if "offer" in ntype:
+            raw_amt = node.get("price") or node.get("lowPrice")
+            cur = str(node.get("priceCurrency") or "").strip().upper()
+            avail = str(node.get("availability") or "")
+            cond = str(node.get("itemCondition") or "").lower()
+            try:
+                amt = float(raw_amt)
+            except (TypeError, ValueError):
+                amt = 0.0
+            if amt > 0 and len(cur) == 3 and "outofstock" not in avail.lower():
+                if not name_now or not title_tokens or isbn_match or any(t in name_now for t in title_tokens):
+                    rec = {
+                        "amount": amt,
+                        "currency": cur,
+                        "source": source_label,
+                        "url": str(node.get("url") or page_url),
+                        "retrieved_at": now_iso,
+                    }
+                    if "newcondition" in cond and new_hit is None:
+                        new_hit = rec
+                    elif "usedcondition" in cond:
+                        rec["condition_assumed"] = "Good"
+                        if used_hit is None or amt < used_hit["amount"]:
+                            used_hit = rec
+                    elif new_hit is None and "used" not in page_url.lower():
+                        new_hit = rec
+        for k in ("offers", "@graph", "mainEntity"):
+            if k in node:
+                _walk_offers(node[k], name_now)
+
+    for sc in soup.select('script[type*="ld+json"]'):
+        try:
+            payload = json.loads(sc.get_text() or "{}")
+            _walk_offers(payload)
+        except Exception:
+            continue
+
+    return new_hit, used_hit
+
+
+async def _fetch_keyless_bookstore_prices(
+    title: str,
+    author: str,
+    isbn: str,
+    locale: LocaleConfig,
+    need_new: bool = True,
+    need_used: bool = True,
+) -> tuple[Optional[dict[str, Any]], Optional[dict[str, Any]]]:
+    """Retrieve grounded new & used book prices via direct AbeBooks/World of Books JSON-LD & DuckDuckGo."""
+    if not title or (not need_new and not need_used):
+        return None, None
+
+    candidate_urls: list[str] = []
+    if isbn:
+        if locale.country_code == "GB":
+            candidate_urls.extend([
+                f"https://www.abebooks.co.uk/products/isbn/{isbn}",
+                f"https://www.abebooks.com/products/isbn/{isbn}",
+            ])
+        else:
+            candidate_urls.extend([
+                f"https://www.abebooks.com/products/isbn/{isbn}",
+                f"https://www.abebooks.co.uk/products/isbn/{isbn}",
+            ])
+
+    now_iso = _utc_now_iso()
+    new_best: Optional[dict[str, Any]] = None
+    used_best: Optional[dict[str, Any]] = None
+    title_words = {w for w in re.findall(r"[a-z0-9]{3,}", title.lower()) if w not in {"the", "and", "for", "with"}}
+
+    async with httpx.AsyncClient(timeout=httpx.Timeout(7.5, connect=4.0), follow_redirects=True) as client:
+        # Query World of Books official Shopify search endpoint for matching product pages
+        wob_prefix = "https://www.worldofbooks.com"
+        for q_str in ([isbn] if isbn else []) + [f"{title} {author}".strip()]:
+            try:
+                sr = await client.get(
+                    f"{wob_prefix}/search/suggest.json",
+                    params={"q": q_str, "resources[type]": "product"},
+                    headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+                )
+                if sr.status_code == 200:
+                    prods = (((sr.json() or {}).get("resources") or {}).get("results") or {}).get("products") or []
+                    for prod in prods[:5]:
+                        p_title = str(prod.get("title") or "").lower()
+                        p_url = str(prod.get("url") or "")
+                        if not p_url.startswith("/products/"):
+                            continue
+                        if not title_words or any(w in p_title for w in title_words):
+                            clean_path = p_url.split("?", 1)[0]
+                            full_u = f"https://www.worldofbooks.com/en-gb{clean_path}" if locale.country_code == "GB" else f"{wob_prefix}{clean_path}"
+                            if full_u not in candidate_urls:
+                                candidate_urls.append(full_u)
+                            if len(candidate_urls) >= 5:
+                                break
+            except Exception:
+                pass
+            if len(candidate_urls) >= 5:
+                break
+
+        if not candidate_urls:
+            try:
+                q = f'"{title}" {author} abebooks OR worldofbooks'
+                hits = await _search_web_open_backends("duckduckgo", q)
+                candidate_urls.extend([h["url"] for h in hits if h.get("url", "").startswith("http")][:3])
+            except Exception:
+                pass
+
+        async def _probe(u: str) -> tuple[Optional[dict[str, Any]], Optional[dict[str, Any]]]:
+            try:
+                resp = await client.get(u, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
+                if resp.status_code != 200:
+                    return None, None
+                return _parse_structured_offers_from_html(resp.text, str(resp.url), title, isbn, now_iso)
+            except Exception:
+                return None, None
+
+        results = await asyncio.gather(*[_probe(u) for u in candidate_urls[:5]])
+
+    for nh, uh in results:
+        if need_new and nh and (new_best is None or (nh["currency"] == locale.currency and new_best["currency"] != locale.currency)):
+            new_best = nh
+        if need_used and uh and (used_best is None or (uh["currency"] == locale.currency and used_best["currency"] != locale.currency)):
+            used_best = uh
+    return new_best, used_best
+
+
 async def _grounded_book_price_search(
     book: BookRecord,
     locale: LocaleConfig,
@@ -205,7 +368,10 @@ async def _grounded_book_price_search(
         '"used_condition_assumed": "string"}'
     )
     q_hint = f'"{book.title}" {book.author} {book.isbn} book price new used {locale.country_name} {locale.currency}'
-    parsed, chunks = await grounded_web_search_json(prompt, search_query_hint=q_hint, injected_client=genai_client)
+    try:
+        parsed, chunks = await grounded_web_search_json(prompt, search_query_hint=q_hint, injected_client=genai_client)
+    except Exception:
+        return None, None
     if not chunks:
         # Anti-hallucination guard: no grounded web sources -> reject any price numbers!
         return None, None
@@ -301,10 +467,25 @@ async def price_book(
     settings = get_model_settings()
     threshold_usd = float(settings["appraisal_threshold_usd"])
 
-    # 1. Grounded retail + used web search
+    # 1. Grounded retail + used web search (LLM / Tavily / Serper / SearXNG)
     new_raw, used_raw = await _grounded_book_price_search(updated, locale, genai_client)
 
-    # 2. Fallback to Google Books API for new/digital baseline if grounded new search missed
+    # 2. Keyless schema.org JSON-LD bookstore retrieval (World of Books / AbeBooks via DuckDuckGo URLs)
+    if new_raw is None or used_raw is None:
+        kd_new, kd_used = await _fetch_keyless_bookstore_prices(
+            updated.title,
+            updated.author,
+            updated.isbn,
+            locale,
+            need_new=new_raw is None,
+            need_used=used_raw is None,
+        )
+        if new_raw is None and kd_new is not None:
+            new_raw = kd_new
+        if used_raw is None and kd_used is not None:
+            used_raw = kd_used
+
+    # 3. Fallback to Google Books API for new/digital baseline if grounded new search missed
     if new_raw is None:
         gb_raw = await _fetch_google_books_price(updated.title, updated.author, updated.isbn, locale)
         if gb_raw is not None:
@@ -392,7 +573,10 @@ async def price_non_book_item(
         'Output ONLY JSON: {"low_amount": number|null, "high_amount": number|null, "currency": "string", "retailer_name": "string"}'
     )
     q_hint = f"{query_desc} replacement price {locale.country_name} {locale.currency}"
-    parsed, chunks = await grounded_web_search_json(prompt, search_query_hint=q_hint, injected_client=genai_client)
+    try:
+        parsed, chunks = await grounded_web_search_json(prompt, search_query_hint=q_hint, injected_client=genai_client)
+    except Exception:
+        return updated
     if not chunks:
         return updated
     low_raw = parsed.get("low_amount")

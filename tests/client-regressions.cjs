@@ -5,9 +5,10 @@ const path = require("node:path");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 
+const engineSrc = fs.readFileSync(path.join(__dirname, "../app/static/browser_engine.js"), "utf8");
 const src = fs
   .readFileSync(path.join(__dirname, "../app/static/app.js"), "utf8")
-  .replace(/\ncreateSession\(\)\.catch[\s\S]*$/, "\n");
+  .replace(/\nloadMultiCountryDossier[\s\S]*$/, "\n");
 
 function makeEnv() {
   const elements = new Map();
@@ -57,6 +58,8 @@ function makeEnv() {
   const ctx = vm.createContext({
     console,
     crypto,
+    TextEncoder,
+    Buffer,
     prompt: () => null,
     document: {
       querySelector(q) { if (!elements.has(q)) elements.set(q, el(q)); return elements.get(q); },
@@ -86,6 +89,7 @@ function makeEnv() {
     atob: (s) => Buffer.from(s, "base64").toString("binary"),
     btoa: (s) => Buffer.from(s, "binary").toString("base64"),
   });
+  vm.runInContext(engineSrc, ctx);
   vm.runInContext(src, ctx);
   return { ctx, elements, sockets, sources, run: (code) => vm.runInContext(code, ctx) };
 }
@@ -117,5 +121,37 @@ function makeEnv() {
   })`);
   assert(e.elements.get("#booksTbody").innerHTML.includes("Waterstones"));
   assert(e.elements.get("#totRepl").textContent.includes("£15.50"));
+
+  // Browser Standalone Engine regressions (Walkthrough, Overrides, ZIP archive & Pass-Bar Scorer)
+  e.run("engineConfig.mode = 'browser'; initBrowserSession({ preloadDemo: true });");
+  assert.equal(e.run("sessionId"), "demo_walkthrough");
+  assert.equal(e.run("state.packet.totals.book_count"), 4);
+  assert.equal(e.run("state.packet.totals.books_identified"), 3);
+  assert.equal(e.run("state.packet.totals.books_unidentified"), 1);
+
+  await e.run("handleVoiceOverrideBrowser('That portrait is a print')");
+  assert.equal(e.run("state.packet.items.find(i => i.id === 'item_002').status"), "range");
+
+  await e.run("handleVoiceOverrideBrowser('Mark Dune as first edition')");
+  assert.equal(e.run("state.packet.books.find(b => b.id === 'book_003').status"), "needs_appraisal");
+
+  const zipMagic = e.run(`(() => {
+    const z = RISDBrowserEngine.buildZipUint8Array([{ name: "claim_packet.json", data: JSON.stringify(RISDBrowserEngine.exportContractJson(state.packet)) }]);
+    return [z[0], z[1], z[2], z[3]].join(",");
+  })()`);
+  assert.equal(zipMagic, "80,75,3,4");
+
+  const passCount = e.run(`(() => {
+    const sc = RISDBrowserEngine.scoreGroundTruthPacket(state.packet, {
+      true_book_count: 4,
+      legible_titles: ["Interaction of Color", "The Elements of Typographic Style"],
+      non_book_items: [{ category: "shelving" }, { category: "portrait_art" }],
+      floor_area_m2: 14.28,
+      wall_area_m2: 41.04
+    });
+    return sc.book_count.pass && sc.non_book_items.pass && sc.floor_area.pass;
+  })()`);
+  assert.equal(passCount, true);
+
   console.log("PASS RISD client regression tests");
 })();

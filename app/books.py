@@ -375,7 +375,7 @@ async def resolve_book_catalog(
         # Enrich from Open Library work editions if ISBN or physical dimensions missing
         if best.found and best.url.startswith("https://openlibrary.org/works/") and (not best.isbn or not best.physical_height_cm):
             try:
-                ed_resp = await client.get(f"{best.url}/editions.json", params={"limit": 12})
+                ed_resp = await client.get(f"{best.url}/editions.json", params={"limit": 30})
                 if ed_resp.status_code == 200:
                     for ed in ed_resp.json().get("entries", []):
                         langs = [l.get("key", "") for l in (ed.get("languages") or [])]

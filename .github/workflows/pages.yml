@@ -30,6 +30,7 @@ jobs:
           python -m pip install opencv-python-headless numpy python-dotenv
           mkdir -p _site
           cp -r app/static/* _site/
+          cp docs/multi_country_10_books.json _site/multi_country_10_books.json
           python -c "from app.calibration import build_aruco_svg; open('_site/aruco_10cm.svg','w',encoding='utf-8').write(build_aruco_svg())"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

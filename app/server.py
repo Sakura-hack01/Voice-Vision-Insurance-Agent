@@ -763,6 +763,19 @@ def app_js() -> FileResponse:
     return FileResponse(STATIC_DIR / "app.js", media_type="text/javascript")
 
 
+@app.get("/browser_engine.js")
+def browser_engine_js() -> FileResponse:
+    return FileResponse(STATIC_DIR / "browser_engine.js", media_type="text/javascript")
+
+
+@app.get("/multi_country_10_books.json")
+def multi_country_json() -> Response:
+    p = Path(__file__).resolve().parents[1] / "docs" / "multi_country_10_books.json"
+    if p.exists():
+        return FileResponse(p, media_type="application/json")
+    return JSONResponse([])
+
+
 @app.get("/styles.css")
 def styles_css() -> FileResponse:
     return FileResponse(STATIC_DIR / "styles.css", media_type="text/css")

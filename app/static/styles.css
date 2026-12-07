@@ -661,6 +661,63 @@ table.risd-table td {
   border: 1px solid var(--ink);
 }
 
+.engine-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.engine-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+}
+
+.engine-field input,
+.engine-field select {
+  border: 1px solid var(--ink);
+  padding: 7px 9px;
+  background: var(--paper);
+}
+
+.dossier-block {
+  margin-top: 18px;
+  border-top: 1.5px solid var(--ink);
+  padding-top: 14px;
+}
+
+.dossier-block h3 {
+  font-family: var(--serif);
+  font-size: 17px;
+  margin: 0 0 8px;
+}
+
+.pass-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.pass-card {
+  border: 1px solid var(--ink);
+  padding: 8px 10px;
+  background: var(--rag);
+  font-size: 11px;
+}
+
+.pass-card.pass {
+  border-color: var(--verdigris);
+  background: var(--verdigris-wash);
+}
+
+.pass-card.fail {
+  border-color: var(--vermilion);
+  background: var(--vermilion-wash);
+}
+
 a {
   color: var(--cobalt);
   text-decoration: none;
