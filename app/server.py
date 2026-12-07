@@ -33,6 +33,7 @@ from app.agent_orchestrator import (
     process_keyframe_incremental,
     refresh_live_inventory,
 )
+from app.calibration import build_aruco_svg
 from app.config import LOCALES, SESSIONS_DIR, get_locale, get_model_settings
 from app.live_tools import TOOL_NAMES, build_live_config, tool_headline
 from app.live_transports import run_openai_realtime_bridge, run_turn_voice_vision_bridge
@@ -81,6 +82,8 @@ app = FastAPI(title="Library Contents Claim Agent — RISD Studio")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins() if "*" not in _cors_origins() else ["*"],
+    allow_origin_regex=r"https://.*\.github\.io",
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -105,6 +108,10 @@ def _allowed_client(host: str, client_host: str | None) -> bool:
     if hostname in {"localhost", "127.0.0.1", "testserver"}:
         return True
     return client_host in {"127.0.0.1", "::1", "testclient"}
+
+
+def _extract_owner(request: Request) -> str | None:
+    return request.cookies.get("sweep_owner") or request.headers.get("x-sweep-owner") or None
 
 
 def _owned_session(session_id: str, owner: str | None) -> SweepSession:
@@ -202,23 +209,7 @@ async def health() -> dict[str, Any]:
 @app.get("/api/calibration/aruco.svg")
 def aruco_marker_svg(marker_id: int = 0, size_cm: float = 10.0) -> Response:
     """Return a printable 10x10cm (or custom) SVG ArUco DICT_4X4_50 calibration target."""
-    dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
-    grid = cv2.aruco.generateImageMarker(dictionary, max(0, min(49, marker_id)), 6)
-    # 6x6 cells including 1-cell black border
-    cell_rects = []
-    for r in range(6):
-        for c in range(6):
-            if grid[r, c] == 0:
-                cell_rects.append(f'<rect x="{c}" y="{r}" width="1" height="1" fill="#0B0B0C" />')
-    svg = (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{size_cm}cm" height="{size_cm + 1.2}cm" viewBox="-0.5 -0.5 7 8.2">'
-        f'<rect x="-0.5" y="-0.5" width="7" height="8.2" fill="#FFFFFF" stroke="#0B0B0C" stroke-width="0.06" />'
-        f'<g>{"".join(cell_rects)}</g>'
-        f'<text x="3" y="6.9" text-anchor="middle" font-family="monospace" font-size="0.42" fill="#0B0B0C">'
-        f'RISD CALIBRATION TARGET · ARUCO ID {marker_id} · {size_cm:g}x{size_cm:g} CM</text>'
-        f'</svg>'
-    )
-    return Response(svg, media_type="image/svg+xml")
+    return Response(build_aruco_svg(marker_id, size_cm), media_type="image/svg+xml")
 
 
 @app.post("/api/sessions")
@@ -232,7 +223,7 @@ async def create_session(request: Request, response: Response, body: Optional[Cr
 
     req = body or CreateSessionRequest()
     loc = get_locale(req.country, req.currency)
-    owner = request.cookies.get("sweep_owner") or secrets.token_urlsafe(24)
+    owner = _extract_owner(request) or secrets.token_urlsafe(24)
     sid = f"swp_{uuid.uuid4().hex[:10]}"
     session = SweepSession(
         session_id=sid,
@@ -257,6 +248,7 @@ async def create_session(request: Request, response: Response, body: Optional[Cr
     )
     return {
         "session_id": sid,
+        "owner_token": owner,
         "has_api_key": _has_api_key(),
         "state": _session_ui_state(session),
     }
@@ -264,20 +256,20 @@ async def create_session(request: Request, response: Response, body: Optional[Cr
 
 @app.get("/api/sessions/{session_id}")
 def get_session(session_id: str, request: Request) -> dict[str, Any]:
-    session = _owned_session(session_id, request.cookies.get("sweep_owner"))
+    session = _owned_session(session_id, _extract_owner(request))
     return {"session_id": session.session_id, "has_api_key": _has_api_key(), "state": _session_ui_state(session)}
 
 
 @app.delete("/api/sessions/{session_id}")
 async def delete_session(session_id: str, request: Request) -> dict[str, bool]:
-    session = _owned_session(session_id, request.cookies.get("sweep_owner"))
+    session = _owned_session(session_id, _extract_owner(request))
     await _discard_session(session)
     return {"deleted": True}
 
 
 @app.post("/api/sessions/{session_id}/override")
 def apply_override_endpoint(session_id: str, body: OverrideRequest, request: Request) -> dict[str, Any]:
-    session = _owned_session(session_id, request.cookies.get("sweep_owner"))
+    session = _owned_session(session_id, _extract_owner(request))
     res = apply_voice_override_action(session, body.action, body.target, body.value)
     return {"result": res, "state": _session_ui_state(session)}
 
@@ -291,7 +283,7 @@ async def upload_single_frame(
     process_now: bool = Form(True),
 ) -> dict[str, Any]:
     """Optional HTTP frame ingestion endpoint (useful for automated tests and direct capture)."""
-    session = _owned_session(session_id, request.cookies.get("sweep_owner"))
+    session = _owned_session(session_id, _extract_owner(request))
     data = await file.read()
     report, kf = await ingest_incoming_frame(session, data, high_res=True, zone_label=zone_label, force_save=True)
     proc_res = None
@@ -302,21 +294,21 @@ async def upload_single_frame(
 
 @app.post("/api/sessions/{session_id}/finalize")
 async def finalize_session_endpoint(session_id: str, request: Request) -> dict[str, Any]:
-    session = _owned_session(session_id, request.cookies.get("sweep_owner"))
+    session = _owned_session(session_id, _extract_owner(request))
     packet = await finalize_sweep_packet(session, genai_client=_client())
     return {"packet": packet.model_dump(), "state": _session_ui_state(session)}
 
 
 @app.get("/api/sessions/{session_id}/packet.json")
 def get_packet_json(session_id: str, request: Request) -> JSONResponse:
-    session = _owned_session(session_id, request.cookies.get("sweep_owner"))
+    session = _owned_session(session_id, _extract_owner(request))
     state = _session_ui_state(session)
     return JSONResponse(state["packet"])
 
 
 @app.get("/api/sessions/{session_id}/report.html")
 def get_report_html(session_id: str, request: Request) -> HTMLResponse:
-    session = _owned_session(session_id, request.cookies.get("sweep_owner"))
+    session = _owned_session(session_id, _extract_owner(request))
     state = _session_ui_state(session)
     pkt = ClaimPacket.model_validate(state["packet"])
     return HTMLResponse(render_risd_html_report(pkt))
@@ -324,7 +316,7 @@ def get_report_html(session_id: str, request: Request) -> HTMLResponse:
 
 @app.get("/api/sessions/{session_id}/report.pdf")
 def get_report_pdf(session_id: str, request: Request) -> Response:
-    session = _owned_session(session_id, request.cookies.get("sweep_owner"))
+    session = _owned_session(session_id, _extract_owner(request))
     state = _session_ui_state(session)
     pkt = ClaimPacket.model_validate(state["packet"])
     pdf_bytes = render_risd_pdf_report(pkt)
@@ -337,7 +329,7 @@ def get_report_pdf(session_id: str, request: Request) -> Response:
 
 @app.get("/api/sessions/{session_id}/packet")
 def download_packet_zip(session_id: str, request: Request) -> Response:
-    session = _owned_session(session_id, request.cookies.get("sweep_owner"))
+    session = _owned_session(session_id, _extract_owner(request))
     state = _session_ui_state(session)
     pkt = ClaimPacket.model_validate(state["packet"])
     buf = io.BytesIO()
@@ -361,7 +353,7 @@ def download_packet_zip(session_id: str, request: Request) -> Response:
 
 @app.get("/api/sessions/{session_id}/frames/{filename}")
 def serve_saved_frame(session_id: str, filename: str, request: Request) -> FileResponse:
-    session = _owned_session(session_id, request.cookies.get("sweep_owner"))
+    session = _owned_session(session_id, _extract_owner(request))
     safe_name = Path(filename).name
     target = (session.session_dir / "frames" / safe_name).resolve()
     if not target.exists() or target.parent != (session.session_dir / "frames").resolve():
@@ -372,7 +364,7 @@ def serve_saved_frame(session_id: str, filename: str, request: Request) -> FileR
 @app.websocket("/ws/live")
 async def live_sweep_ws(websocket: WebSocket) -> None:
     sid = websocket.query_params.get("session_id", "")
-    owner = websocket.cookies.get("sweep_owner")
+    owner = websocket.cookies.get("sweep_owner") or websocket.query_params.get("owner") or None
     try:
         session = _owned_session(sid, owner)
     except HTTPException:
@@ -779,3 +771,8 @@ def styles_css() -> FileResponse:
 @app.get("/risd-mark.svg")
 def risd_svg() -> FileResponse:
     return FileResponse(STATIC_DIR / "risd-mark.svg", media_type="image/svg+xml")
+
+
+@app.get("/aruco_10cm.svg")
+def aruco_static_svg() -> Response:
+    return aruco_marker_svg(0, 10.0)

@@ -1,7 +1,9 @@
 /* RISD Library Contents Claim Studio — Live Voice, Dual-Res Camera, IMU & Archival Ledger */
 
-const API_ORIGIN = window.location.protocol === "file:" ? "http://127.0.0.1:4177" : window.location.origin;
-const WS_ORIGIN = API_ORIGIN.replace(/^http/, "ws");
+const IS_STATIC_PAGES = window.location.hostname?.endsWith("github.io") || window.location.protocol === "file:";
+const SAVED_BACKEND = typeof localStorage !== "undefined" ? localStorage.getItem("claim_backend_url") : null;
+let API_ORIGIN = IS_STATIC_PAGES ? (SAVED_BACKEND || "http://127.0.0.1:4177") : window.location.origin;
+let WS_ORIGIN = API_ORIGIN.replace(/^http/, "ws");
 const LIVE_FRAME_WIDTH = 768;
 const HIRES_FRAME_WIDTH = 1600;
 const LIVE_INTERVAL_MS = 1000;
@@ -46,6 +48,7 @@ const els = {
   confirmPrintBtn: document.querySelector("#confirmPrintBtn"),
   markFirstEdBtn: document.querySelector("#markFirstEdBtn"),
   arucoBtn: document.querySelector("#arucoBtn"),
+  backendBtn: document.querySelector("#backendBtn"),
   arucoDialog: document.querySelector("#arucoDialog"),
   closeArucoBtn: document.querySelector("#closeArucoBtn"),
   frameDialog: document.querySelector("#frameDialog"),
@@ -55,6 +58,7 @@ const els = {
 };
 
 let sessionId = null;
+let ownerToken = null;
 let state = null;
 let liveSocket = null;
 let connectionPromise = null;
@@ -94,9 +98,12 @@ function setConnStatus(text, tone = "") {
 }
 
 async function api(path, options = {}) {
+  const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+  if (ownerToken) headers["X-Sweep-Owner"] = ownerToken;
   const res = await fetch(`${API_ORIGIN}${path}`, {
-    headers: { "Content-Type": "application/json" },
+    credentials: "include",
     ...options,
+    headers,
   });
   const payload = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(payload.detail || `HTTP ${res.status}`);
@@ -340,6 +347,7 @@ async function createSession() {
     body: JSON.stringify({ country, currency, device: /Mobi|Android|iPhone/i.test(navigator.userAgent) ? "mobile-phone" : "desktop-browser" }),
   });
   sessionId = payload.session_id;
+  if (payload.owner_token) ownerToken = payload.owner_token;
   setConnStatus(payload.has_api_key ? "Ready" : "Add API Key", payload.has_api_key ? "cobalt" : "warn");
   try {
     const h = await api("/api/health");
@@ -356,10 +364,45 @@ async function createSession() {
   startSweepClock();
 }
 
+function loadStaticPagesPreview() {
+  setConnStatus("Pages Preview · Click Backend", "warn");
+  const sampleSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 320"><rect width="460" height="320" fill="#F7F6F2" stroke="#D8D6CF"/><polygon points="50,50 410,50 410,270 50,270" fill="#FFFFFF" stroke="#0B0B0C" stroke-width="2.5"/><rect x="64" y="52" width="130" height="24" fill="#2454FF" fill-opacity="0.18" stroke="#2454FF" stroke-width="1.5"/><text x="70" y="68" font-family="IBM Plex Mono, monospace" font-size="9" fill="#2454FF">S1 · SHELF RUN</text><text x="230" y="28" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11" fill="#0B0B0C">SAMPLE PLAN · 4.20m × 3.40m · CEIL 2.70m</text></svg>`;
+  renderState({
+    session_id: "pages_preview",
+    currency: "USD",
+    calibration: { scale_method: "aruco_marker:10cm (sample)" },
+    keyframes_count: 14,
+    keyframes_processed: 14,
+    transcript: [
+      { id: "p1", speaker: "Agent", text: "GitHub Pages static preview loaded. Start your local FastAPI/Ollama server (127.0.0.1:4177) or click 'Backend' to connect live voice & camera." },
+    ],
+    tool_activity: [{ id: "t1", name: "preview", phase: "done", headline: "Static sample packet displayed (start local server for live sweep)" }],
+    packet: {
+      sweep: { currency: "USD" },
+      totals: { book_count: 3, books_identified: 2, books_unidentified: 1, shelf_run_m: 0.088, books_replacement_cost: 53.99, books_used_value: 26.5, items_replacement_cost_low: 89, items_replacement_cost_high: 89, excluded_from_totals: 2 },
+      books: [
+        { id: "book_001", shelf: "shelf_1", position: 1, status: "identified", title: "Interaction of Color", author: "Josef Albers", edition: "50th Anniversary", spine_height_cm: 22.8, spine_thickness_cm: 2.1, id_confidence: 0.94, frame_ref: "", replacement_cost: { amount: 24.0, source: "Yale University Press (Sample)", url: "https://yalebooks.yale.edu" }, used_value: { amount: 12.5, source: "AbeBooks (Sample)", url: "https://www.abebooks.com" } },
+        { id: "book_002", shelf: "shelf_1", position: 2, status: "identified", title: "The Elements of Typographic Style", author: "Robert Bringhurst", edition: "4th Edition", spine_height_cm: 23.0, spine_thickness_cm: 3.1, id_confidence: 0.91, frame_ref: "", replacement_cost: { amount: 29.99, source: "Bookshop.org (Sample)", url: "https://bookshop.org" }, used_value: { amount: 14.0, source: "ThriftBooks (Sample)", url: "https://www.thriftbooks.com" } },
+        { id: "book_003", shelf: "shelf_1", position: 3, status: "unidentified", title: "", author: "", spine_height_cm: 21.4, spine_thickness_cm: 3.6, id_confidence: 0.31, frame_ref: "", replacement_cost: {}, used_value: {} },
+      ],
+      items: [
+        { id: "item_001", category: "shelving", status: "priced", description: "5-tier birch bookcase", brand_model: "IKEA Billy", material: "Birch veneer", dimensions_cm: { w: 80, h: 202, d: 28 }, replacement_cost: { low: 89, high: 89, source: "IKEA (Sample)", url: "https://www.ikea.com" }, frame_ref: "" },
+        { id: "item_002", category: "portrait_art", status: "needs_appraisal", description: "Framed charcoal portrait", brand_model: "", material: "Charcoal on rag", dimensions_cm: { w: 45, h: 60, d: 3 }, replacement_cost: {}, frame_ref: "" },
+      ],
+      room: { length_m: 4.2, width_m: 3.4, height_m: 2.7, floor_area_m2: 14.28, floor_area_sqft: 153.7, wall_area_m2: 41.04, wall_area_sqft: 441.7, shelved_wall_area_m2: 1.62, shape_type: "rectangle", confidence: 0.89, shape_handling: "Sample static preview — connect local Python backend for real room capture.", svg_floorplan: sampleSvg },
+      review_queue: [
+        { ref_id: "book_003", reason: "Unreadable spine (confidence 0.31); excluded from totals." },
+        { ref_id: "item_002", reason: "Artwork/portrait defaults to specialist appraisal unless confirmed print." },
+      ],
+    },
+  });
+}
+
 function connectLive() {
   if (connectionPromise) return connectionPromise;
   const epoch = generation;
-  const sock = new WebSocket(`${WS_ORIGIN}/ws/live?session_id=${encodeURIComponent(sessionId)}`);
+  const ownerQ = ownerToken ? `&owner=${encodeURIComponent(ownerToken)}` : "";
+  const sock = new WebSocket(`${WS_ORIGIN}/ws/live?session_id=${encodeURIComponent(sessionId)}${ownerQ}`);
   liveSocket = sock;
   connectionPromise = new Promise((resolve, reject) => {
     let ready = false;
@@ -545,6 +588,14 @@ els.camBtn.addEventListener("click", () => startCamera().catch((e) => setConnSta
 els.snapBtn.addEventListener("click", () => captureAndSendFrame(HIRES_FRAME_WIDTH, "keyframe", 0.92));
 els.newSweepBtn.addEventListener("click", () => createSession());
 els.arucoBtn.addEventListener("click", () => els.arucoDialog.showModal());
+els.backendBtn?.addEventListener("click", () => {
+  const next = prompt("Python FastAPI Backend URL (e.g. http://127.0.0.1:4177 or HTTPS tunnel):", API_ORIGIN);
+  if (!next) return;
+  API_ORIGIN = next.replace(/\/+$/, "");
+  WS_ORIGIN = API_ORIGIN.replace(/^http/, "ws");
+  try { localStorage.setItem("claim_backend_url", API_ORIGIN); } catch (_) {}
+  createSession().catch(() => loadStaticPagesPreview());
+});
 els.closeArucoBtn.addEventListener("click", () => els.arucoDialog.close());
 els.closeFrameBtn.addEventListener("click", () => els.frameDialog.close());
 
@@ -630,4 +681,7 @@ document.addEventListener("click", (ev) => {
   if (btn?.dataset?.frame) window.openFrameModal(btn.dataset.frame);
 });
 
-createSession().catch((e) => setConnStatus(e.message, "warn"));
+createSession().catch((e) => {
+  if (IS_STATIC_PAGES) loadStaticPagesPreview();
+  else setConnStatus(e.message, "warn");
+});

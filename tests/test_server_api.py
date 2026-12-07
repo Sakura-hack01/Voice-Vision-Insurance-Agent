@@ -88,3 +88,36 @@ def test_session_lifecycle_frame_upload_and_packet_zip():
 
         assert client.delete(f"/api/sessions/{sid}").status_code == 200
     sessions.clear()
+
+
+def test_github_pages_cors_aruco_static_and_header_owner():
+    sessions.clear()
+    pages_origin = "https://sakura-hack01.github.io"
+    with patch.dict(os.environ, {"LLM_PROVIDER": "none"}, clear=False), TestClient(app, base_url="http://127.0.0.1:4177") as client:
+        svg_res = client.get("/aruco_10cm.svg")
+        assert svg_res.status_code == 200
+        assert "RISD CALIBRATION TARGET" in svg_res.text
+
+        cors_res = client.get("/api/health", headers={"Origin": pages_origin})
+        assert cors_res.status_code == 200
+        assert cors_res.headers.get("access-control-allow-origin") == pages_origin
+
+        created = client.post("/api/sessions", json={"country": "US", "currency": "USD"}, headers={"Origin": pages_origin})
+        assert created.status_code == 200
+        payload = created.json()
+        sid = payload["session_id"]
+        owner_token = payload["owner_token"]
+        assert owner_token
+
+        with TestClient(app, base_url="http://127.0.0.1:4177") as remote_client:
+            assert remote_client.get(f"/api/sessions/{sid}").status_code == 404
+            assert remote_client.get(f"/api/sessions/{sid}", headers={"X-Sweep-Owner": "wrong-token"}).status_code == 404
+            ok_res = remote_client.get(
+                f"/api/sessions/{sid}",
+                headers={"Origin": pages_origin, "X-Sweep-Owner": owner_token},
+            )
+            assert ok_res.status_code == 200
+            assert ok_res.headers.get("access-control-allow-origin") == pages_origin
+
+        assert client.delete(f"/api/sessions/{sid}").status_code == 200
+    sessions.clear()

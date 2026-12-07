@@ -10,13 +10,13 @@
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/styles.css?v=risd-1" />
+    <link rel="stylesheet" href="./styles.css?v=risd-2" />
   </head>
   <body>
     <div class="studio-shell">
       <header class="masthead">
         <div class="brand-group">
-          <img class="brand-seal" src="/risd-mark.svg" alt="RISD Studio Seal" />
+          <img class="brand-seal" src="./risd-mark.svg" alt="RISD Studio Seal" />
           <div>
             <div class="kicker">RISD Archival Contents Valuation · Live Sweep &amp; Metrology</div>
             <h1>Library Contents Claim Agent</h1>
@@ -35,6 +35,7 @@
           <span id="sweepTimer" class="mono-chip">00:00 / 03:00</span>
           <span id="scalePill" class="mono-chip warn">Scale: Uncalibrated</span>
           <span id="connStatus" class="mono-chip">Initializing</span>
+          <button id="backendBtn" class="btn" type="button" title="Configure Python backend URL">Backend</button>
           <button id="arucoBtn" class="btn" type="button">Calibration Target</button>
           <button id="finalizeBtn" class="btn primary" type="button">Finalize Packet</button>
           <a id="exportZipLink" class="btn" href="#" download>Export ZIP</a>
@@ -211,10 +212,10 @@
       </div>
       <p style="margin-top:0;">Place a <strong>10×10 cm ArUco marker</strong>, a standard <strong>credit/ID card</strong>, or an <strong>A4/US Letter sheet</strong> against Shelf 1, or tell the agent your bookcase width.</p>
       <div style="text-align:center;margin:14px 0;">
-        <img src="/api/calibration/aruco.svg?marker_id=0&size_cm=10" alt="10cm ArUco Calibration Target" style="width:220px;" />
+        <img id="arucoPreviewImg" src="./aruco_10cm.svg" alt="10cm ArUco Calibration Target" style="width:220px;" />
       </div>
       <div style="text-align:right;">
-        <a class="btn primary" href="/api/calibration/aruco.svg?marker_id=0&size_cm=10" download="risd_aruco_10cm.svg">Download 10cm SVG Target</a>
+        <a id="arucoDownloadLink" class="btn primary" href="./aruco_10cm.svg" download="risd_aruco_10cm.svg">Download 10cm SVG Target</a>
       </div>
     </dialog>
 
@@ -228,6 +229,6 @@
 
     <canvas id="liveCanvas" hidden></canvas>
     <canvas id="hiResCanvas" hidden></canvas>
-    <script src="/app.js?v=risd-1"></script>
+    <script src="./app.js?v=risd-2"></script>
   </body>
 </html>

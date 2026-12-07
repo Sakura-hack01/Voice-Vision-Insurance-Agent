@@ -370,3 +370,23 @@ def measure_bbox_metric(
         spine_h = h_cm
         spine_t = w_cm
     return round(max(0.0, spine_h), 2), round(max(0.0, spine_t), 2)
+
+
+def build_aruco_svg(marker_id: int = 0, size_cm: float = 10.0) -> str:
+    """Return a printable ArUco DICT_4X4_50 SVG calibration target."""
+    dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+    grid = cv2.aruco.generateImageMarker(dictionary, max(0, min(49, marker_id)), 6)
+    cell_rects = [
+        f'<rect x="{c}" y="{r}" width="1" height="1" fill="#0B0B0C" />'
+        for r in range(6)
+        for c in range(6)
+        if grid[r, c] == 0
+    ]
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{size_cm}cm" height="{size_cm + 1.2}cm" viewBox="-0.5 -0.5 7 8.2">'
+        f'<rect x="-0.5" y="-0.5" width="7" height="8.2" fill="#FFFFFF" stroke="#0B0B0C" stroke-width="0.06" />'
+        f'<g>{"".join(cell_rects)}</g>'
+        f'<text x="3" y="6.9" text-anchor="middle" font-family="monospace" font-size="0.42" fill="#0B0B0C">'
+        f'RISD CALIBRATION TARGET · ARUCO ID {marker_id} · {size_cm:g}x{size_cm:g} CM</text>'
+        f'</svg>'
+    )

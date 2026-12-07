@@ -70,6 +70,11 @@ Open **[http://127.0.0.1:4177](http://127.0.0.1:4177)**.
 
 > **Using on a Phone Camera over Wi-Fi:** Mobile browsers (`iOS Safari` / `Android Chrome`) block `getUserMedia()` on plain `http://192.168.x.x` LAN IPs. To run on your phone against your laptop server, set `ALLOW_LAN_CLIENTS=true` in `.env` and either expose port `4177` via an HTTPS tunnel (`cloudflared tunnel --url http://127.0.0.1:4177` or `ngrok http 4177`) or use Android Chrome `adb reverse tcp:4177 tcp:4177` (`http://localhost:4177`).
 
+### 5. GitHub Pages Hosting (Static RISD Studio + Local/Ollama Backend)
+- Workflow [`.github/workflows/pages.yml`](.github/workflows/pages.yml) deploys `app/static/*` and `aruco_10cm.svg` automatically to **`https://sakura-hack01.github.io/Voice-Vision-Insurance-Agent/`** on every push to `main` (enable **Settings -> Pages -> Source: GitHub Actions** once in GitHub).
+- Because GitHub Pages only serves static assets (it cannot run Python, OpenCV, Tesseract, or Ollama), opening the Pages site shows an interactive **Sample Preview** by default if no backend is reachable.
+- To run real camera/Ollama sweeps from the hosted Pages UI, start FastAPI + Ollama (`ollama serve` & `uvicorn app.server:app --host 127.0.0.1 --port 4177`), then click **Backend** in the top bar and enter `http://127.0.0.1:4177` (or your HTTPS tunnel URL if opening from another device; cross-origin requests authenticate via `X-Sweep-Owner` and `https://*.github.io` CORS).
+
 ---
 
 ## CLI Tools & Deliverables
