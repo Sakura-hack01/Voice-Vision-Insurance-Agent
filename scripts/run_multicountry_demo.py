@@ -15,6 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.books import resolve_book_catalog
+from app.llm_provider import detect_provider_status
 from app.pricing import price_book
 from app.schemas import BookRecord
 
@@ -33,11 +34,11 @@ SAMPLE_10_BOOKS = [
 
 
 async def run_comparison(country_a: str = "US", currency_a: str = "USD", country_b: str = "GB", currency_b: str = "GBP") -> list[dict]:
-    key = (os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY") or "").strip()
+    st = detect_provider_status()
     client = None
-    if key:
-        if not os.getenv("GOOGLE_API_KEY"):
-            os.environ["GOOGLE_API_KEY"] = key
+    if st.provider == "gemini" and st.has_key:
+        if os.getenv("GEMINI_API_KEY") and not os.getenv("GOOGLE_API_KEY"):
+            os.environ["GOOGLE_API_KEY"] = os.environ["GEMINI_API_KEY"]
         from google import genai
         client = genai.Client()
 

@@ -21,16 +21,17 @@ from app.agent_orchestrator import (
     ingest_incoming_frame,
     process_keyframe_incremental,
 )
+from app.llm_provider import detect_provider_status
 from app.pricing import price_book
 from app.schemas import BookRecord, ClaimPacket
 
 
 def _make_genai_client():
-    key = (os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY") or "").strip()
-    if not key:
+    st = detect_provider_status()
+    if st.provider != "gemini" or not st.has_key:
         return None
-    if not os.getenv("GOOGLE_API_KEY"):
-        os.environ["GOOGLE_API_KEY"] = key
+    if os.getenv("GEMINI_API_KEY") and not os.getenv("GOOGLE_API_KEY"):
+        os.environ["GOOGLE_API_KEY"] = os.environ["GEMINI_API_KEY"]
     from google import genai
 
     return genai.Client()

@@ -23,7 +23,7 @@ Started from [`Shubhamsaboo/awesome-llm-apps/voice_ai_agents/insurance_claim_liv
 - Python **3.11+** (tested on 3.13.6)
 - [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) (`tesseract` in PATH or `C:\Program Files\Tesseract-OCR\tesseract.exe`)
 - Node.js **18+** (optional, for frontend JS VM tests)
-- A Google Gemini API Key (`GOOGLE_API_KEY`)
+- Any supported LLM API key (**OpenAI** `OPENAI_API_KEY` recommended if Gemini tokens expire often; or `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `ANTHROPIC_API_KEY`, or `GOOGLE_API_KEY`)
 
 ### 2. Install & Configure
 ```bash
@@ -40,7 +40,17 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Edit `.env` and set your `GOOGLE_API_KEY` (never commit `.env`).
+Edit `.env` and set **one** API key (`LLM_PROVIDER=auto` detects automatically):
+
+| Provider | Key Variable(s) | Live Voice & Vision Mode | Grounded Price Search |
+|---|---|---|---|
+| **OpenAI** (Recommended) | `OPENAI_API_KEY` | OpenAI Realtime (`gpt-realtime`) + `input_image` | OpenAI Responses `web_search` (`url_citation`) |
+| **OpenRouter** | `OPENROUTER_API_KEY` | Turn-based Voice+Vision (browser SpeechSynthesis / Whisper) | OpenRouter `:online` web plugin |
+| **Groq** | `GROQ_API_KEY` (+ optional `TAVILY_API_KEY`) | Whisper STT + Llama-4 Vision + browser TTS | Tavily / Serper + Google Books |
+| **Anthropic** | `ANTHROPIC_API_KEY` (+ optional `TAVILY_API_KEY`) | Turn-based Voice+Vision (`claude-sonnet-4-5`) | Tavily / Serper + Google Books |
+| **Google Gemini** | `GOOGLE_API_KEY` | Gemini Live (`gemini-3.8-live` / `4-live`) | Gemini `GoogleSearch` Grounding |
+
+Never commit `.env`.
 
 ### 3. Print or Display a Scale Reference (Recommended)
 To anchor metric scale without guesswork, generate the 10×10 cm ArUco target:

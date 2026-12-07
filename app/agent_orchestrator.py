@@ -19,6 +19,7 @@ from app.calibration import MetricCalibration, calibrate_from_stated_shelf
 from app.config import KNOWN_BOOKCASES_CM, SESSIONS_DIR, get_locale, get_model_settings
 from app.frame_quality import FrameTrackerState, analyze_frame_quality, decode_jpeg_bytes, should_persist_keyframe
 from app.items import deduplicate_items, extract_items_from_frame
+from app.llm_provider import detect_provider_status, has_any_vision_or_live_client
 from app.packet import (
     enforce_price_integrity_and_compute_totals,
     run_independent_auditor,
@@ -257,8 +258,13 @@ async def process_keyframe_incremental(
             ),
         )
         elapsed_ms = (time.monotonic() - t0) * 1000.0
-        # Estimated cost for 2 Flash vision calls + possible verification strip (~$0.0008 per keyframe)
-        _record_stage_metric(session, "vision_extraction_and_ocr", elapsed_ms, 0.0008 if genai_client else 0.0)
+        # Estimated cost for 2 vision calls + possible verification strip
+        _record_stage_metric(
+            session,
+            "vision_extraction_and_ocr",
+            elapsed_ms,
+            0.0008 if has_any_vision_or_live_client(genai_client) else 0.0,
+        )
 
         if frame_cal is not None and (session.calibration is None or frame_cal.confidence > session.calibration.confidence):
             session.calibration = frame_cal
@@ -403,7 +409,12 @@ async def finalize_sweep_packet(
     search_calls = sum(1 for b in priced_books if b.status == "identified") + sum(
         1 for it in priced_items if not (it.is_artwork_or_portrait and it.user_confirmed_print is not True)
     )
-    _record_stage_metric(session, "local_market_pricing", price_ms, search_calls * 0.0005 if genai_client else 0.0)
+    _record_stage_metric(
+        session,
+        "local_market_pricing",
+        price_ms,
+        search_calls * 0.0005 if has_any_vision_or_live_client(genai_client) else 0.0,
+    )
 
     # 3. Room surface area computation
     t_geo = time.monotonic()
@@ -414,7 +425,7 @@ async def finalize_sweep_packet(
     )
     _record_stage_metric(session, "room_surface_geometry", (time.monotonic() - t_geo) * 1000.0, 0.0)
 
-    settings = get_model_settings()
+    p_status = detect_provider_status()
     duration_s = round(max(0.0, time.monotonic() - session.started_monotonic), 1)
     stage_metrics = [
         StageMetrics(
@@ -426,14 +437,14 @@ async def finalize_sweep_packet(
         for st, times in session.stage_timings.items()
     ]
     # Add estimated live audio/video session cost (~$0.03/min estimate for reference)
-    live_cost = round((duration_s / 60.0) * 0.03, 5) if genai_client else 0.0
+    live_cost = round((duration_s / 60.0) * 0.03, 5) if has_any_vision_or_live_client(genai_client) else 0.0
     stage_metrics.insert(
         0,
         StageMetrics(
-            stage="gemini_live_voice_vision",
+            stage=f"{p_status.provider}_live_voice_vision" if p_status.has_key else "live_voice_vision",
             latency_ms=round(duration_s * 1000.0, 1),
             estimated_cost_usd=live_cost,
-            details=f"Active sweep duration {duration_s:.1f}s",
+            details=f"Active sweep duration {duration_s:.1f}s ({p_status.live_mode})",
         ),
     )
 
@@ -445,8 +456,8 @@ async def finalize_sweep_packet(
             duration_s=duration_s,
             country=session.country,
             currency=session.currency,
-            live_model=session.live_model or str(settings["live_model"]),
-            vision_model=str(settings["vision_model"]),
+            live_model=session.live_model or (f"{p_status.provider}:{p_status.realtime_model}" if p_status.has_key else ""),
+            vision_model=f"{p_status.provider}:{p_status.vision_model}" if p_status.has_key else "",
         ),
         room=room,
         books=priced_books,

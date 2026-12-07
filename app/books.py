@@ -26,6 +26,7 @@ from app.calibration import (
     measure_bbox_metric,
 )
 from app.config import STANDARD_BOOK_FORMATS_CM, get_model_settings
+from app.llm_provider import has_any_vision_or_live_client, structured_vision_call
 from app.schemas import BookRecord, ConditionGrade
 
 # Configure Tesseract executable path on Windows if present
@@ -524,9 +525,7 @@ async def extract_spines_from_frame(
             active_cal = aruco
 
     extraction = FrameSpineExtraction()
-    if genai_client is not None:
-        from google.genai import types
-
+    if has_any_vision_or_live_client(genai_client):
         ok, jpg = cv2.imencode(".jpg", img_bgr, [int(cv2.IMWRITE_QUALITY), 92])
         if ok:
             prompt = (
@@ -546,22 +545,15 @@ async def extract_spines_from_frame(
                 "   - rare_indicators: 'signed' | 'first_edition' | 'limited' | 'antiquarian' if visibly indicated, else ''\n"
             )
             try:
-                resp = await asyncio.wait_for(
-                    genai_client.aio.models.generate_content(
-                        model=str(settings["vision_model"]),
-                        contents=[
-                            types.Part.from_bytes(data=jpg.tobytes(), mime_type="image/jpeg"),
-                            types.Part(text=prompt),
-                        ],
-                        config=types.GenerateContentConfig(
-                            response_mime_type="application/json",
-                            response_schema=FrameSpineExtraction,
-                            temperature=0.1,
-                        ),
-                    ),
-                    45,
+                res_ext = await structured_vision_call(
+                    jpg.tobytes(),
+                    prompt,
+                    FrameSpineExtraction,
+                    injected_client=genai_client,
+                    timeout_s=45.0,
                 )
-                extraction = FrameSpineExtraction.model_validate_json(resp.text)
+                if res_ext is not None:
+                    extraction = res_ext
             except Exception:
                 extraction = FrameSpineExtraction()
 
@@ -616,35 +608,24 @@ async def extract_spines_from_frame(
         if sp.readability == "partial" or (0.25 <= sp.read_confidence < 0.85) or (not sp.title_candidate and tess_conf >= 0.4):
             uncertain_strip.append((idx, crop, sp.orientation))
 
-    if genai_client is not None and uncertain_strip:
-        from google.genai import types
-
+    if has_any_vision_or_live_client(genai_client) and uncertain_strip:
         # Process up to 10 crops per verification strip
         for batch_start in range(0, min(len(uncertain_strip), 20), 10):
             batch = uncertain_strip[batch_start : batch_start + 10]
             strip_bytes = build_verification_strip_jpeg(batch)
             try:
-                v_resp = await asyncio.wait_for(
-                    genai_client.aio.models.generate_content(
-                        model=str(settings["vision_model"]),
-                        contents=[
-                            types.Part.from_bytes(data=strip_bytes, mime_type="image/jpeg"),
-                            types.Part(
-                                text=(
-                                    "Each numbered horizontal strip (#slot) is a rotated, contrast-enhanced single book spine. "
-                                    "Read ONLY text clearly visible in each strip. If illegible, set readability='unreadable' and leave title/author blank."
-                                )
-                            ),
-                        ],
-                        config=types.GenerateContentConfig(
-                            response_mime_type="application/json",
-                            response_schema=CropVerificationBatch,
-                            temperature=0.1,
-                        ),
+                verified = await structured_vision_call(
+                    strip_bytes,
+                    (
+                        "Each numbered horizontal strip (#slot) is a rotated, contrast-enhanced single book spine. "
+                        "Read ONLY text clearly visible in each strip. If illegible, set readability='unreadable' and leave title/author blank."
                     ),
-                    35,
+                    CropVerificationBatch,
+                    injected_client=genai_client,
+                    timeout_s=35.0,
                 )
-                verified = CropVerificationBatch.model_validate_json(v_resp.text)
+                if verified is None:
+                    continue
                 for item in verified.items:
                     if 0 <= item.slot < len(raw_spines):
                         target = raw_spines[item.slot]

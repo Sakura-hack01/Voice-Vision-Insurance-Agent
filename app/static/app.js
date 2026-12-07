@@ -107,6 +107,17 @@ function stopPlayback() {
   }
   playbackSources.clear();
   nextPlaybackTime = audioContext?.currentTime || 0;
+  try { window.speechSynthesis?.cancel(); } catch (_) {}
+}
+
+function speakTextFallback(text) {
+  if (!text || !window.speechSynthesis) return;
+  try {
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.rate = 1.02;
+    window.speechSynthesis.speak(u);
+  } catch (_) {}
 }
 
 function playPcm24(b64) {
@@ -354,6 +365,8 @@ function connectLive() {
         renderState(msg.state);
       } else if (msg.type === "audio") {
         playPcm24(msg.data);
+      } else if (msg.type === "speak") {
+        speakTextFallback(msg.text);
       } else if (msg.type === "interrupted") {
         stopPlayback();
       } else if (msg.type === "transcript") {

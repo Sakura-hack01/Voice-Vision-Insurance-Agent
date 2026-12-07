@@ -13,6 +13,7 @@ from rapidfuzz import fuzz
 
 from app.calibration import MetricCalibration, measure_bbox_metric
 from app.config import KNOWN_BOOKCASES_CM, get_model_settings
+from app.llm_provider import has_any_vision_or_live_client, structured_vision_call
 from app.schemas import DimensionsCm, NonBookItem
 
 VALID_CATEGORIES = {
@@ -94,9 +95,7 @@ async def extract_items_from_frame(
     settings = get_model_settings()
 
     extraction = FrameItemsExtraction(wall_id=wall_id_hint)
-    if genai_client is not None:
-        from google.genai import types
-
+    if has_any_vision_or_live_client(genai_client):
         ok, jpg = cv2.imencode(".jpg", img_bgr, [int(cv2.IMWRITE_QUALITY), 90])
         if ok:
             prompt = (
@@ -110,22 +109,15 @@ async def extract_items_from_frame(
                 "- Leave estimated_depth_cm=0 unless depth is clearly visible in 3/4 view.\n"
             )
             try:
-                resp = await asyncio.wait_for(
-                    genai_client.aio.models.generate_content(
-                        model=str(settings["vision_model"]),
-                        contents=[
-                            types.Part.from_bytes(data=jpg.tobytes(), mime_type="image/jpeg"),
-                            types.Part(text=prompt),
-                        ],
-                        config=types.GenerateContentConfig(
-                            response_mime_type="application/json",
-                            response_schema=FrameItemsExtraction,
-                            temperature=0.1,
-                        ),
-                    ),
-                    40,
+                res_it = await structured_vision_call(
+                    jpg.tobytes(),
+                    prompt,
+                    FrameItemsExtraction,
+                    injected_client=genai_client,
+                    timeout_s=40.0,
                 )
-                extraction = FrameItemsExtraction.model_validate_json(resp.text)
+                if res_it is not None:
+                    extraction = res_it
             except Exception:
                 extraction = FrameItemsExtraction(wall_id=wall_id_hint)
 

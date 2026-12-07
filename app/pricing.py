@@ -20,6 +20,7 @@ import httpx
 from pydantic import BaseModel, Field
 
 from app.config import LocaleConfig, get_locale, get_model_settings
+from app.llm_provider import grounded_web_search_json, has_any_vision_or_live_client
 from app.schemas import (
     BookRecord,
     BookReplacementCost,
@@ -180,12 +181,10 @@ async def _grounded_book_price_search(
     locale: LocaleConfig,
     genai_client: Any,
 ) -> tuple[Optional[dict[str, Any]], Optional[dict[str, Any]]]:
-    """Use Gemini Google Search grounding to retrieve real new & used book prices with verified URLs."""
-    if genai_client is None or not book.title:
+    """Use grounded live web search (OpenAI web_search, Gemini GoogleSearch, OpenRouter, or Tavily/Serper) for real book prices."""
+    if not has_any_vision_or_live_client(genai_client) or not book.title:
         return None, None
-    from google.genai import types
 
-    settings = get_model_settings()
     new_sites = ", ".join(locale.new_retail_domains[:3])
     used_sites = ", ".join(locale.used_retail_domains[:3])
     cond = book.condition_grade if book.condition_grade != "unknown" else "good"
@@ -205,27 +204,12 @@ async def _grounded_book_price_search(
         '"used_price_amount": number|null, "used_price_currency": "string", "used_retailer_name": "string", '
         '"used_condition_assumed": "string"}'
     )
-    try:
-        response = await asyncio.wait_for(
-            genai_client.aio.models.generate_content(
-                model=str(settings["search_model"]),
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    tools=[types.Tool(google_search=types.GoogleSearch())],
-                    temperature=0.0,
-                ),
-            ),
-            25,
-        )
-    except Exception:
-        return None, None
-
-    chunks = _extract_grounding_chunks(response)
+    q_hint = f'"{book.title}" {book.author} {book.isbn} book price new used {locale.country_name} {locale.currency}'
+    parsed, chunks = await grounded_web_search_json(prompt, search_query_hint=q_hint, injected_client=genai_client)
     if not chunks:
         # Anti-hallucination guard: no grounded web sources -> reject any price numbers!
         return None, None
 
-    parsed = _parse_json_object(getattr(response, "text", "") or "")
     now_iso = _utc_now_iso()
 
     def _pick_chunk_url(retailer: str, domains: tuple[str, ...]) -> dict[str, str]:
@@ -388,12 +372,10 @@ async def price_non_book_item(
         updated.replacement_cost = ItemReplacementCost(low=0.0, high=0.0)
         return updated
 
-    if genai_client is None:
+    if not has_any_vision_or_live_client(genai_client):
         return updated
-    from google.genai import types
 
     locale = get_locale(country, currency)
-    settings = get_model_settings()
     dims = updated.dimensions_cm
     dim_txt = f"{dims.w:.0f}x{dims.h:.0f}x{dims.d:.0f}cm" if dims.w > 0 else ""
 
@@ -409,26 +391,10 @@ async def price_non_book_item(
         "STRICT RULES: Only report prices seen in live search results. Return null if unavailable.\n"
         'Output ONLY JSON: {"low_amount": number|null, "high_amount": number|null, "currency": "string", "retailer_name": "string"}'
     )
-    try:
-        response = await asyncio.wait_for(
-            genai_client.aio.models.generate_content(
-                model=str(settings["search_model"]),
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    tools=[types.Tool(google_search=types.GoogleSearch())],
-                    temperature=0.0,
-                ),
-            ),
-            25,
-        )
-    except Exception:
-        return updated
-
-    chunks = _extract_grounding_chunks(response)
+    q_hint = f"{query_desc} replacement price {locale.country_name} {locale.currency}"
+    parsed, chunks = await grounded_web_search_json(prompt, search_query_hint=q_hint, injected_client=genai_client)
     if not chunks:
         return updated
-
-    parsed = _parse_json_object(getattr(response, "text", "") or "")
     low_raw = parsed.get("low_amount")
     high_raw = parsed.get("high_amount")
     if not isinstance(low_raw, (int, float)) or low_raw <= 0:

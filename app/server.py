@@ -35,6 +35,8 @@ from app.agent_orchestrator import (
 )
 from app.config import LOCALES, SESSIONS_DIR, get_locale, get_model_settings
 from app.live_tools import TOOL_NAMES, build_live_config, tool_headline
+from app.live_transports import run_openai_realtime_bridge, run_turn_voice_vision_bridge
+from app.llm_provider import detect_provider_status
 from app.packet import enforce_price_integrity_and_compute_totals, render_risd_html_report, render_risd_pdf_report
 from app.schemas import ClaimPacket, SweepMetadata
 
@@ -58,12 +60,13 @@ def _cors_origins() -> list[str]:
 
 
 def _has_api_key() -> bool:
-    return bool((os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY") or "").strip())
+    return detect_provider_status().has_key
 
 
 def _client():
     global _GENAI_CLIENT
-    if not _has_api_key():
+    status = detect_provider_status()
+    if status.provider != "gemini" or not status.has_key:
         return None
     if os.getenv("GEMINI_API_KEY") and not os.getenv("GOOGLE_API_KEY"):
         os.environ["GOOGLE_API_KEY"] = os.environ["GEMINI_API_KEY"]
@@ -178,12 +181,15 @@ def _append_turn(session: SweepSession, speaker: str, text: str, turn_id: str | 
 
 @app.get("/api/health")
 def health() -> dict[str, Any]:
-    settings = get_model_settings()
+    status = detect_provider_status()
     return {
         "ok": True,
-        "has_api_key": _has_api_key(),
-        "live_model": settings["live_model"],
-        "vision_model": settings["vision_model"],
+        "has_api_key": status.has_key,
+        "provider": status.provider,
+        "live_mode": status.live_mode,
+        "live_model": status.realtime_model,
+        "vision_model": status.vision_model,
+        "search_backend": status.search_backend,
         "tools": TOOL_NAMES,
         "locales": [{"code": k, "name": v.country_name, "currency": v.currency} for k, v in LOCALES.items()],
     }
@@ -512,10 +518,52 @@ async def live_sweep_ws(websocket: WebSocket) -> None:
         tool_tasks[cid] = t
         t.add_done_callback(lambda _, key=cid: tool_tasks.pop(key, None))
 
-    if not _has_api_key():
-        await send({"type": "error", "message": "GOOGLE_API_KEY is missing in .env. Add a valid key to start live voice."})
+    provider_status = detect_provider_status()
+    if not provider_status.has_key:
+        await send({
+            "type": "error",
+            "message": "No API key configured in .env. Set OPENAI_API_KEY, OPENROUTER_API_KEY, GROQ_API_KEY, ANTHROPIC_API_KEY, or GOOGLE_API_KEY.",
+        })
         await websocket.close(code=1008)
         session.live_socket = None
+        return
+
+    if provider_status.live_mode == "openai_realtime":
+        try:
+            ran = await run_openai_realtime_bridge(
+                websocket,
+                session,
+                send_fn=send,
+                append_turn_fn=_append_turn,
+                state_fn=_session_ui_state,
+            )
+            if not ran:
+                await run_turn_voice_vision_bridge(
+                    websocket,
+                    session,
+                    send_fn=send,
+                    append_turn_fn=_append_turn,
+                    state_fn=_session_ui_state,
+                )
+        finally:
+            session.live_socket = None
+            with contextlib.suppress(Exception):
+                await websocket.close()
+        return
+
+    if provider_status.live_mode == "turn_voice_vision":
+        try:
+            await run_turn_voice_vision_bridge(
+                websocket,
+                session,
+                send_fn=send,
+                append_turn_fn=_append_turn,
+                state_fn=_session_ui_state,
+            )
+        finally:
+            session.live_socket = None
+            with contextlib.suppress(Exception):
+                await websocket.close()
         return
 
     from google.genai import types
