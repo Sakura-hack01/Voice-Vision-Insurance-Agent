@@ -1,0 +1,572 @@
+[
+  {
+    "title": "Dune",
+    "author": "Frank Herbert",
+    "isbn": "9780450031465",
+    "US": {
+      "status": "identified",
+      "replacement_cost": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      },
+      "used_value": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "condition_assumed": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      }
+    },
+    "GB": {
+      "status": "identified",
+      "replacement_cost": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      },
+      "used_value": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "condition_assumed": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      }
+    }
+  },
+  {
+    "title": "1984",
+    "author": "George Orwell",
+    "isbn": "9781638433750",
+    "US": {
+      "status": "identified",
+      "replacement_cost": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      },
+      "used_value": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "condition_assumed": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      }
+    },
+    "GB": {
+      "status": "identified",
+      "replacement_cost": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      },
+      "used_value": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "condition_assumed": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      }
+    }
+  },
+  {
+    "title": "The Design of Everyday Things",
+    "author": "Don Norman",
+    "isbn": "",
+    "US": {
+      "status": "identified",
+      "replacement_cost": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      },
+      "used_value": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "condition_assumed": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      }
+    },
+    "GB": {
+      "status": "identified",
+      "replacement_cost": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      },
+      "used_value": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "condition_assumed": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      }
+    }
+  },
+  {
+    "title": "Sapiens: A Brief History of Humankind",
+    "author": "Yuval Noah Harari",
+    "isbn": "",
+    "US": {
+      "status": "identified",
+      "replacement_cost": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      },
+      "used_value": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "condition_assumed": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      }
+    },
+    "GB": {
+      "status": "identified",
+      "replacement_cost": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      },
+      "used_value": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "condition_assumed": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      }
+    }
+  },
+  {
+    "title": "Thinking, Fast and Slow",
+    "author": "Daniel Kahneman",
+    "isbn": "9780385676533",
+    "US": {
+      "status": "identified",
+      "replacement_cost": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      },
+      "used_value": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "condition_assumed": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      }
+    },
+    "GB": {
+      "status": "identified",
+      "replacement_cost": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      },
+      "used_value": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "condition_assumed": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      }
+    }
+  },
+  {
+    "title": "The Elements of Typographic Style",
+    "author": "Robert Bringhurst",
+    "isbn": "9780788164545",
+    "US": {
+      "status": "identified",
+      "replacement_cost": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      },
+      "used_value": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "condition_assumed": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      }
+    },
+    "GB": {
+      "status": "identified",
+      "replacement_cost": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      },
+      "used_value": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "condition_assumed": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      }
+    }
+  },
+  {
+    "title": "Interaction of color",
+    "author": "Josef Albers",
+    "isbn": "",
+    "US": {
+      "status": "identified",
+      "replacement_cost": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      },
+      "used_value": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "condition_assumed": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      }
+    },
+    "GB": {
+      "status": "identified",
+      "replacement_cost": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      },
+      "used_value": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "condition_assumed": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      }
+    }
+  },
+  {
+    "title": "Atomic Habits",
+    "author": "James Clear",
+    "isbn": "9798545118748",
+    "US": {
+      "status": "identified",
+      "replacement_cost": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      },
+      "used_value": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "condition_assumed": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      }
+    },
+    "GB": {
+      "status": "identified",
+      "replacement_cost": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      },
+      "used_value": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "condition_assumed": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      }
+    }
+  },
+  {
+    "title": "Clean Code",
+    "author": "Robert C. Martin",
+    "isbn": "9780136083252",
+    "US": {
+      "status": "identified",
+      "replacement_cost": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      },
+      "used_value": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "condition_assumed": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      }
+    },
+    "GB": {
+      "status": "identified",
+      "replacement_cost": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      },
+      "used_value": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "condition_assumed": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      }
+    }
+  },
+  {
+    "title": "The Great Gatsby",
+    "author": "F. Scott Fitzgerald",
+    "isbn": "9798589375954",
+    "US": {
+      "status": "identified",
+      "replacement_cost": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      },
+      "used_value": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "condition_assumed": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      }
+    },
+    "GB": {
+      "status": "identified",
+      "replacement_cost": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      },
+      "used_value": {
+        "amount": 0.0,
+        "source": "",
+        "url": "",
+        "retrieved_at": "",
+        "condition_assumed": "",
+        "converted": false,
+        "original_amount": null,
+        "original_currency": "",
+        "fx_rate": null,
+        "fx_source": ""
+      }
+    }
+  }
+]

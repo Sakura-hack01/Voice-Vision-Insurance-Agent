@@ -1,0 +1,6 @@
+record_type,id_or_shelf,title_or_category,author_or_description,edition_or_brand,true_height_cm,true_thickness_cm,true_width_cm,true_depth_cm,true_replacement_price,true_used_price,currency,price_source_url,legible_to_human,notes
+ROOM_META,room,floor_length_width_height,,,,,,"length_m=0.00;width_m=0.00;height_m=0.00;floor_m2=0.00;wall_m2=0.00;shelved_m2=0.00",,,,tape_measured,fill before running system
+BOOK,shelf_1_01,Example Book Title,Author Name,Trade Paperback,22.9,2.8,,,18.99,7.50,USD,https://bookshop.org/example,true,Hand-measured spine sample 1/20 & price sample 1/15
+BOOK,shelf_1_02,Unreadable Worn Spine,,,21.0,1.9,,,,,,,false,Tests abstention & <=3% confidently wrong bar
+ITEM,item_01,shelving,5-tier wooden bookcase,IKEA Billy,202.0,,80.0,28.0,89.00,,USD,https://ikea.com/example,true,Tape-measured bookcase
+ITEM,item_02,portrait_art,Framed wall portrait,Unknown,,,50.0,70.0,3.5,,,,,true,Should default to needs_appraisal unless confirmed print

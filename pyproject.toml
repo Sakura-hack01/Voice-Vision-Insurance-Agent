@@ -1,0 +1,10 @@
+[project]
+name = "library-contents-claim-agent"
+version = "0.1.0"
+description = "Live voice-and-vision library contents insurance claim agent with metric spine measurement, local valuation, and RISD editorial claim reporting."
+readme = "README.md"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

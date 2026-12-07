@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>RISD Library Contents Claim Studio</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles.css?v=risd-1" />
+  </head>
+  <body>
+    <div class="studio-shell">
+      <header class="masthead">
+        <div class="brand-group">
+          <img class="brand-seal" src="/risd-mark.svg" alt="RISD Studio Seal" />
+          <div>
+            <div class="kicker">RISD Archival Contents Valuation · Live Sweep &amp; Metrology</div>
+            <h1>Library Contents Claim Agent</h1>
+          </div>
+        </div>
+
+        <div class="masthead-controls">
+          <select id="localeSelect" class="locale-select" aria-label="Claim Country and Currency">
+            <option value="US:USD">US · USD ($)</option>
+            <option value="GB:GBP">GB · GBP (£)</option>
+            <option value="IN:INR">IN · INR (₹)</option>
+            <option value="CA:CAD">CA · CAD (C$)</option>
+            <option value="AU:AUD">AU · AUD (A$)</option>
+            <option value="DE:EUR">DE · EUR (€)</option>
+          </select>
+          <span id="sweepTimer" class="mono-chip">00:00 / 03:00</span>
+          <span id="scalePill" class="mono-chip warn">Scale: Uncalibrated</span>
+          <span id="connStatus" class="mono-chip">Initializing</span>
+          <button id="arucoBtn" class="btn" type="button">Calibration Target</button>
+          <button id="finalizeBtn" class="btn primary" type="button">Finalize Packet</button>
+          <a id="exportZipLink" class="btn" href="#" download>Export ZIP</a>
+          <a id="exportHtmlLink" class="btn" href="#" target="_blank">RISD Report</a>
+        </div>
+      </header>
+
+      <main class="studio-grid">
+        <!-- Left Studio Darkroom Console -->
+        <aside class="darkroom-col" aria-label="Live Capture and Controls">
+          <section class="dark-panel">
+            <div class="panel-head">
+              <span class="panel-kicker">Optical Sweep Feed</span>
+              <span id="frameCountLabel" class="mono" style="font-size:11px;color:#a1a1aa;">0 keyframes</span>
+            </div>
+
+            <div class="camera-box">
+              <video id="cameraPreview" autoplay muted playsinline></video>
+              <div id="cameraPlaceholder" class="camera-placeholder">
+                Tap <strong>Start Camera</strong> to begin single-sweep rear-camera capture.
+              </div>
+            </div>
+
+            <div class="cv-hud">
+              <div id="hudFocus" class="cv-metric"><span class="lbl">SHARPNESS (LAP)</span><span class="val">—</span></div>
+              <div id="hudPan" class="cv-metric"><span class="lbl">PAN SPEED</span><span class="val">—</span></div>
+              <div id="hudGlare" class="cv-metric"><span class="lbl">GLARE RATIO</span><span class="val">—</span></div>
+              <div id="hudImu" class="cv-metric"><span class="lbl">IMU YAW / LUMA</span><span class="val">—</span></div>
+            </div>
+
+            <div id="cvHintBar" class="cv-hint-bar">Waiting for camera stream.</div>
+
+            <div class="capture-actions">
+              <button id="micBtn" class="studio-btn" type="button">Start Voice</button>
+              <button id="camBtn" class="studio-btn" type="button">Start Camera</button>
+              <button id="snapBtn" class="studio-btn" type="button">Snap Keyframe</button>
+              <button id="newSweepBtn" class="studio-btn danger-outline" type="button">New Sweep</button>
+            </div>
+          </section>
+
+          <section class="dark-panel">
+            <div class="panel-head">
+              <span class="panel-kicker">Voice &amp; Scale Overrides</span>
+            </div>
+            <div class="quick-override">
+              <div class="quick-row">
+                <input id="shelfWidthInput" type="text" placeholder="Shelf width cm or 'IKEA Billy'" aria-label="Shelf width cm" />
+                <button id="applyWidthBtn" class="studio-btn" type="button">Set Scale</button>
+              </div>
+              <div class="quick-row">
+                <button id="confirmPrintBtn" class="studio-btn" type="button" style="flex:1;">Confirm Art = Print</button>
+                <button id="markFirstEdBtn" class="studio-btn" type="button" style="flex:1;">Flag 1st Ed.</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="dark-panel">
+            <div class="panel-head">
+              <span class="panel-kicker">Background Agents</span>
+            </div>
+            <ul id="agentFeed" class="feed-list">
+              <li><span style="color:#a1a1aa;">Idle — calibration, OCR, catalog, geometry &amp; pricing stand by.</span></li>
+            </ul>
+          </section>
+        </aside>
+
+        <!-- Center Archival Ledger -->
+        <section class="ledger-col" aria-label="Live Inventory and Room Geometry">
+          <div class="ledger-tabs" role="tablist">
+            <button class="tab-btn active" data-tab="books" type="button">Books (<span id="tabBookCount">0</span>)</button>
+            <button class="tab-btn" data-tab="items" type="button">Non-Book Items (<span id="tabItemCount">0</span>)</button>
+            <button class="tab-btn" data-tab="room" type="button">Room &amp; Floorplan</button>
+          </div>
+
+          <div id="panel-books" class="ledger-card">
+            <h2>Cataloged &amp; Measured Books <span id="booksMeta" class="ledger-sub">Live inventory updates during sweep</span></h2>
+            <div style="overflow-x:auto;">
+              <table class="risd-table">
+                <thead>
+                  <tr>
+                    <th>ID / Shelf</th>
+                    <th>Status</th>
+                    <th>Title / Author / Edition</th>
+                    <th>H × T (cm)</th>
+                    <th>Repl. Cost</th>
+                    <th>Used Value</th>
+                    <th>Frame</th>
+                  </tr>
+                </thead>
+                <tbody id="booksTbody">
+                  <tr><td colspan="7" class="mono" style="color:#52525b;">No spines logged yet. Pan slowly across a shelf.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="panel-items" class="ledger-card" hidden>
+            <h2>Non-Book Contents <span class="ledger-sub">Shelving, furniture, lamps, art &amp; electronics</span></h2>
+            <div style="overflow-x:auto;">
+              <table class="risd-table">
+                <thead>
+                  <tr>
+                    <th>ID / Category</th>
+                    <th>Status</th>
+                    <th>Description / Brand / Material</th>
+                    <th>Dims W×H×D (cm)</th>
+                    <th>Replacement Range</th>
+                    <th>Frame</th>
+                  </tr>
+                </thead>
+                <tbody id="itemsTbody">
+                  <tr><td colspan="6" class="mono" style="color:#52525b;">No non-book items logged yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="panel-room" class="ledger-card" hidden>
+            <h2>Room Surface Area &amp; Plan <span id="roomMeta" class="ledger-sub">Single-sweep projective metrology</span></h2>
+            <div class="room-layout-split">
+              <div>
+                <div class="room-stat-grid">
+                  <div class="stat-box"><div class="lbl">Length × Width</div><div id="rmLW" class="val">—</div></div>
+                  <div class="stat-box"><div class="lbl">Ceiling Height</div><div id="rmH" class="val">—</div></div>
+                  <div class="stat-box"><div class="lbl">Floor Area</div><div id="rmFloor" class="val">—</div></div>
+                  <div class="stat-box"><div class="lbl">Total Wall Area</div><div id="rmWall" class="val">—</div></div>
+                  <div class="stat-box"><div class="lbl">Shelved Wall Area</div><div id="rmShelved" class="val">—</div></div>
+                  <div class="stat-box"><div class="lbl">Shape / Conf.</div><div id="rmShape" class="val">—</div></div>
+                </div>
+                <p id="rmHandling" class="mono" style="font-size:11px;margin-top:10px;color:#52525b;"></p>
+              </div>
+              <div id="floorplanBox" class="svg-box"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right Critique, Totals & Transcript Column -->
+        <aside class="critique-col" aria-label="Totals, Transcript and Review Queue">
+          <div class="totals-panel">
+            <div class="panel-kicker" style="color:var(--ink);">Deterministic Totals</div>
+            <div class="totals-grid">
+              <div class="tot-item"><div class="lbl">Book Count</div><div id="totBooks" class="val">0</div></div>
+              <div class="tot-item"><div class="lbl">Shelf Run</div><div id="totRun" class="val">0.00 m</div></div>
+              <div class="tot-item cobalt"><div class="lbl">Books Repl.</div><div id="totRepl" class="val">$0.00</div></div>
+              <div class="tot-item"><div class="lbl">Books Used</div><div id="totUsed" class="val">$0.00</div></div>
+              <div class="tot-item"><div class="lbl">Items Low–High</div><div id="totItems" class="val">$0–$0</div></div>
+              <div class="tot-item"><div class="lbl">Excluded Lines</div><div id="totExcl" class="val">0</div></div>
+            </div>
+          </div>
+
+          <div>
+            <div class="panel-kicker" style="color:var(--ink);margin-bottom:6px;">Live Voice &amp; Correction Feed</div>
+            <div id="transcriptBox" class="transcript-box" aria-live="polite"></div>
+            <form id="textForm" class="text-form" style="margin-top:8px;">
+              <input id="textInput" type="text" placeholder="Type voice override or answer..." autocomplete="off" />
+              <button class="btn" type="submit">Send</button>
+            </form>
+          </div>
+
+          <div>
+            <div class="panel-kicker" style="color:var(--vermilion);margin-bottom:6px;">Adjuster Review Queue (<span id="rqCount">0</span>)</div>
+            <div id="reviewBox" class="review-box">
+              <div class="mono" style="font-size:11px;color:#52525b;">No flagged items yet.</div>
+            </div>
+          </div>
+        </aside>
+      </main>
+    </div>
+
+    <dialog id="arucoDialog" class="modal-backdrop">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1.5px solid #0B0B0C;padding-bottom:10px;margin-bottom:14px;">
+        <h3 style="margin:0;font-family:var(--serif);font-size:20px;">Metric Scale Calibration Target</h3>
+        <button id="closeArucoBtn" class="btn" type="button">Close</button>
+      </div>
+      <p style="margin-top:0;">Place a <strong>10×10 cm ArUco marker</strong>, a standard <strong>credit/ID card</strong>, or an <strong>A4/US Letter sheet</strong> against Shelf 1, or tell the agent your bookcase width.</p>
+      <div style="text-align:center;margin:14px 0;">
+        <img src="/api/calibration/aruco.svg?marker_id=0&size_cm=10" alt="10cm ArUco Calibration Target" style="width:220px;" />
+      </div>
+      <div style="text-align:right;">
+        <a class="btn primary" href="/api/calibration/aruco.svg?marker_id=0&size_cm=10" download="risd_aruco_10cm.svg">Download 10cm SVG Target</a>
+      </div>
+    </dialog>
+
+    <dialog id="frameDialog" class="modal-backdrop">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1.5px solid #0B0B0C;padding-bottom:10px;margin-bottom:12px;">
+        <span id="frameModalTitle" class="mono" style="font-weight:600;">Frame Evidence</span>
+        <button id="closeFrameBtn" class="btn" type="button">Close</button>
+      </div>
+      <img id="frameModalImg" src="" alt="Saved sweep keyframe" />
+    </dialog>
+
+    <canvas id="liveCanvas" hidden></canvas>
+    <canvas id="hiResCanvas" hidden></canvas>
+    <script src="/app.js?v=risd-1"></script>
+  </body>
+</html>

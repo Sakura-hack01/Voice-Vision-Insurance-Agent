@@ -1,0 +1,16 @@
+google-adk>=2.0.0a1
+google-genai>=1.0.0
+fastapi>=0.115
+uvicorn[standard]>=0.30
+pydantic>=2.7
+python-dotenv>=1.0.1
+opencv-python-headless>=4.10
+numpy>=1.26
+pillow>=10.0
+pytesseract>=0.3.13
+httpx>=0.27
+beautifulsoup4>=4.12
+rapidfuzz>=3.9
+jinja2>=3.1
+reportlab>=4.2
+pytest>=8.0
