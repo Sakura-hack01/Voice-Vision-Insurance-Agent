@@ -26,6 +26,7 @@ from app.agent_orchestrator import (
 from app.config import get_model_settings
 from app.live_tools import SYSTEM_INSTRUCTION, TOOL_NAMES, build_live_config, tool_headline
 from app.llm_provider import (
+    _OPENAI_STYLE_PROVIDERS,
     _openai_client,
     detect_provider_status,
     synthesize_pcm24_speech,
@@ -422,7 +423,16 @@ async def run_turn_voice_vision_bridge(
     """
     status = detect_provider_status()
     session.live_model = f"{status.provider}:{status.vision_model}"
-    await send_fn({"type": "session", "model": session.live_model, "live_mode": "turn_voice_vision", "tools": TOOL_NAMES})
+    await send_fn(
+        {
+            "type": "session",
+            "model": session.live_model,
+            "live_mode": "turn_voice_vision",
+            "stt_backend": status.stt_backend,
+            "tts_backend": status.tts_backend,
+            "tools": TOOL_NAMES,
+        }
+    )
     await send_fn({"type": "state", "state": state_fn(session)})
     await send_fn({"type": "ready"})
 
@@ -460,13 +470,13 @@ async def run_turn_voice_vision_bridge(
         reply_text = "Got it — continuing the sweep."
         tool_calls: list[dict[str, Any]] = []
         try:
-            if status.provider in {"openai", "openrouter", "groq"}:
+            if status.provider in _OPENAI_STYLE_PROVIDERS:
                 client = _openai_client(status.provider)
                 content: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
                 if frame_b64:
                     content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{frame_b64}"}})
                 kwargs: dict[str, Any] = {"model": status.vision_model, "messages": [{"role": "user", "content": content}], "temperature": 0.2}
-                if status.provider in {"openai", "groq"}:
+                if status.provider in {"openai", "groq", "ollama", "together", "mistral"}:
                     kwargs["response_format"] = {"type": "json_object"}
                 resp = await client.chat.completions.create(**kwargs)
                 raw = resp.choices[0].message.content or "{}"

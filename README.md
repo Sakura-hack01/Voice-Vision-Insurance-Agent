@@ -23,7 +23,7 @@ Started from [`Shubhamsaboo/awesome-llm-apps/voice_ai_agents/insurance_claim_liv
 - Python **3.11+** (tested on 3.13.6)
 - [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) (`tesseract` in PATH or `C:\Program Files\Tesseract-OCR\tesseract.exe`)
 - Node.js **18+** (optional, for frontend JS VM tests)
-- Any supported LLM API key (**OpenAI** `OPENAI_API_KEY` recommended if Gemini tokens expire often; or `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `ANTHROPIC_API_KEY`, or `GOOGLE_API_KEY`)
+- Any open-source local model (**Ollama** with zero API key), **Hugging Face** (`HF_TOKEN`), **Together** (`TOGETHER_API_KEY`), **Mistral** (`MISTRAL_API_KEY`), **Groq** (`GROQ_API_KEY`), or commercial keys (**OpenAI**, **OpenRouter**, **Anthropic**, **Gemini**)
 
 ### 2. Install & Configure
 ```bash
@@ -40,14 +40,17 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Edit `.env` and set **one** API key (`LLM_PROVIDER=auto` detects automatically):
+Edit `.env` and configure **one** provider below (`LLM_PROVIDER=auto` detects automatically):
 
-| Provider | Key Variable(s) | Live Voice & Vision Mode | Grounded Price Search |
+| Provider | Key / Env Variable(s) | Live Voice & Vision Mode | Grounded Price Search |
 |---|---|---|---|
-| **OpenAI** (Recommended) | `OPENAI_API_KEY` | OpenAI Realtime (`gpt-realtime`) + `input_image` | OpenAI Responses `web_search` (`url_citation`) |
-| **OpenRouter** | `OPENROUTER_API_KEY` | Turn-based Voice+Vision (browser SpeechSynthesis / Whisper) | OpenRouter `:online` web plugin |
-| **Groq** | `GROQ_API_KEY` (+ optional `TAVILY_API_KEY`) | Whisper STT + Llama-4 Vision + browser TTS | Tavily / Serper + Google Books |
-| **Anthropic** | `ANTHROPIC_API_KEY` (+ optional `TAVILY_API_KEY`) | Turn-based Voice+Vision (`claude-sonnet-4-5`) | Tavily / Serper + Google Books |
+| **Ollama (100% Local & Free)** | `LLM_PROVIDER=ollama`, `OLLAMA_MODEL=qwen2.5vl:7b` (no key) | Browser Web Speech + `speechSynthesis` + local Vision | Keyless DuckDuckGo HTML / SearXNG (`SEARXNG_URL`) |
+| **Hugging Face (Open Weights)** | `HF_TOKEN` (`Qwen/Qwen2.5-VL-7B-Instruct`) | Browser Web Speech + `speechSynthesis` + HF Router | Keyless DuckDuckGo HTML / SearXNG / Tavily |
+| **Together AI / Mistral / vLLM** | `TOGETHER_API_KEY` / `MISTRAL_API_KEY` / `CUSTOM_BASE_URL` | Browser Web Speech + `speechSynthesis` + Open-Weight Vision | Keyless DuckDuckGo HTML / SearXNG / Tavily |
+| **Groq (Open Weights)** | `GROQ_API_KEY` (`Llama-4-Scout` + Whisper) | Groq Whisper STT + Llama-4 Vision + browser TTS | Keyless DuckDuckGo HTML / Tavily / Serper |
+| **OpenAI** | `OPENAI_API_KEY` | OpenAI Realtime (`gpt-realtime`) + `input_image` | OpenAI Responses `web_search` (`url_citation`) |
+| **OpenRouter** | `OPENROUTER_API_KEY` | Browser Web Speech / Whisper + Multimodal Chat | OpenRouter `:online` web plugin |
+| **Anthropic** | `ANTHROPIC_API_KEY` | Browser Web Speech + Claude Vision + browser TTS | Keyless DuckDuckGo HTML / Tavily / Serper |
 | **Google Gemini** | `GOOGLE_API_KEY` | Gemini Live (`gemini-3.8-live` / `4-live`) | Gemini `GoogleSearch` Grounding |
 
 Never commit `.env`.

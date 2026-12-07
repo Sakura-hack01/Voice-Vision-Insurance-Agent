@@ -72,6 +72,8 @@ let sweepStartMs = null;
 let nextPlaybackTime = 0;
 let imuYaw = null;
 let imuPitch = null;
+let serverSttBackend = "live";
+let speechRec = null;
 const playbackSources = new Set();
 
 function escapeHtml(s) {
@@ -359,6 +361,8 @@ function connectLive() {
         clearTimeout(timeout);
         setConnStatus("Live", "ok");
         resolve();
+      } else if (msg.type === "session") {
+        if (msg.stt_backend) serverSttBackend = msg.stt_backend;
       } else if (msg.type === "quality") {
         updateQualityHud(msg.quality);
       } else if (msg.type === "state") {
@@ -408,6 +412,31 @@ async function startMic() {
   audioContext = audioContext || new AudioContext();
   await audioContext.resume();
   await connectLive();
+
+  // For local/open-source models without Whisper STT, use browser Web Speech API
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (serverSttBackend === "browser" && SpeechRec) {
+    speechRec = new SpeechRec();
+    speechRec.continuous = true;
+    speechRec.interimResults = false;
+    speechRec.lang = "en-US";
+    speechRec.onresult = (ev) => {
+      const last = ev.results[ev.results.length - 1];
+      const txt = last?.[0]?.transcript?.trim();
+      if (txt && liveSocket?.readyState === WebSocket.OPEN) {
+        stopPlayback();
+        liveSocket.send(JSON.stringify({ type: "text", text: txt, id: crypto.randomUUID() }));
+      }
+    };
+    speechRec.onerror = () => {};
+    speechRec.onend = () => { if (isMicOn && speechRec) try { speechRec.start(); } catch (_) {} };
+    speechRec.start();
+    isMicOn = true;
+    els.micBtn.classList.add("active");
+    els.micBtn.textContent = "Listening (WebSpeech · Tap Stop)";
+    return;
+  }
+
   audioStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
   inputSource = audioContext.createMediaStreamSource(audioStream);
   inputProcessor = audioContext.createScriptProcessor(4096, 1, 1);
@@ -428,6 +457,10 @@ function stopMic() {
   isMicOn = false;
   els.micBtn.classList.remove("active");
   els.micBtn.textContent = "Start Voice";
+  if (speechRec) {
+    try { speechRec.onend = null; speechRec.stop(); } catch (_) {}
+    speechRec = null;
+  }
   inputProcessor?.disconnect();
   inputSource?.disconnect();
   audioStream?.getTracks().forEach((t) => t.stop());

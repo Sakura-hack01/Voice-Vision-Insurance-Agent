@@ -190,6 +190,8 @@ def health() -> dict[str, Any]:
         "live_model": status.realtime_model,
         "vision_model": status.vision_model,
         "search_backend": status.search_backend,
+        "stt_backend": status.stt_backend,
+        "tts_backend": status.tts_backend,
         "tools": TOOL_NAMES,
         "locales": [{"code": k, "name": v.country_name, "currency": v.currency} for k, v in LOCALES.items()],
     }
