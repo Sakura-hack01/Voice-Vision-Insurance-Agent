@@ -561,7 +561,7 @@
     };
   }
 
-  // Real ArUco DICT_4X4_50 (IDs 0..3) square marker finder on canvas + shelf/card reference parser
+  // Real ArUco DICT_4X4_50 (IDs 0..3) exact black-border finder + shelf/card reference calibration
   function detectCalibrationFromCanvas(canvas, statedWidthCm = null, booksCatalogAnchors = []) {
     const sw = 320;
     const sh = Math.max(180, Math.round((canvas.height / Math.max(1, canvas.width)) * sw));
@@ -580,49 +580,81 @@
       gray[i] = g;
       sum += g;
     }
-    const thresh = Math.max(60, Math.min(180, (sum / gray.length) * 0.72));
+    const thresh = Math.max(65, Math.min(165, (sum / gray.length) * 0.68));
 
-    // Scan horizontal runs of black segments matching square outer border of ArUco marker
     let bestMarker = null;
-    for (let side = Math.min(96, Math.floor(sh * 0.45)); side >= 18; side = Math.floor(side * 0.85)) {
-      const step = Math.max(3, Math.floor(side / 6));
-      for (let y0 = 2; y0 + side < sh - 2; y0 += step) {
-        for (let x0 = 2; x0 + side < sw - 2; x0 += step) {
-          // Quick corner blackness check (4 corners of marker border)
-          const cell = side / 6;
-          const sampleCell = (r, c) => {
-            const cx = Math.min(sw - 1, Math.round(x0 + (c + 0.5) * cell));
-            const cy = Math.min(sh - 1, Math.round(y0 + (r + 0.5) * cell));
-            return gray[cy * sw + cx] < thresh ? 1 : 0;
-          };
-          if (!sampleCell(0, 0) || !sampleCell(0, 5) || !sampleCell(5, 0) || !sampleCell(5, 5)) continue;
-          // Verify outer white margin outside top/left to avoid solid black blobs
-          const outTop = y0 >= 3 ? gray[(y0 - 2) * sw + Math.round(x0 + side / 2)] : 255;
-          if (outTop < thresh) continue;
+    let bestScore = 34; // require >= 35 / 36 cells to match
 
-          for (const [idStr, mat] of Object.entries(ARUCO_4X4_GRIDS)) {
-            let matches = 0;
-            for (let r = 0; r < 6; r++) {
-              for (let c = 0; c < 6; c++) {
-                if (sampleCell(r, c) === mat[r][c]) matches += 1;
-              }
-            }
-            if (matches >= 33) {
-              const pxSide = side * scaleBack;
-              bestMarker = {
-                scale_method: `aruco_marker:10cm (id ${idStr})`,
-                cm_per_px: 10.0 / Math.max(1, pxSide),
-                confidence: Number((0.88 + (matches - 33) * 0.03).toFixed(2)),
-                marker_id: Number(idStr),
-              };
-              break;
+    for (let y0 = 3; y0 < sh - 22; y0 += 2) {
+      let x = 3;
+      while (x < sw - 22) {
+        if (gray[y0 * sw + x] >= thresh) {
+          x += 1;
+          continue;
+        }
+        const rx0 = x;
+        while (x < sw - 3 && gray[y0 * sw + x] < thresh) x += 1;
+        const side = x - rx0;
+        if (side < 16 || side > 96 || y0 + side >= sh - 3) continue;
+        // Require bright outer margins (top, left, right, bottom)
+        const mPad = 2;
+        const marginTop = gray[Math.max(0, y0 - mPad) * sw + Math.round(rx0 + side / 2)];
+        const marginBot = gray[Math.min(sh - 1, y0 + side + mPad) * sw + Math.round(rx0 + side / 2)];
+        const marginLeft = gray[Math.round(y0 + side / 2) * sw + Math.max(0, rx0 - mPad)];
+        const marginRight = gray[Math.round(y0 + side / 2) * sw + Math.min(sw - 1, rx0 + side + mPad)];
+        if (Math.min(marginTop, marginBot, marginLeft, marginRight) < thresh + 25) continue;
+
+        const cell = side / 6;
+        const cellVals = new Float32Array(36);
+        let blkSum = 0;
+        let blkCnt = 0;
+        let whtSum = 0;
+        let whtCnt = 0;
+        for (let r = 0; r < 6; r++) {
+          for (let c = 0; c < 6; c++) {
+            const cx = Math.min(sw - 1, Math.round(rx0 + (c + 0.5) * cell));
+            const cy = Math.min(sh - 1, Math.round(y0 + (r + 0.5) * cell));
+            const val = gray[cy * sw + cx];
+            cellVals[r * 6 + c] = val;
+            if (val < thresh) {
+              blkSum += val;
+              blkCnt += 1;
+            } else {
+              whtSum += val;
+              whtCnt += 1;
             }
           }
-          if (bestMarker) break;
         }
-        if (bestMarker) break;
+        if (blkCnt < 16 || whtCnt < 6) continue;
+        if (whtSum / whtCnt - blkSum / blkCnt < 50) continue;
+
+        for (const [idStr, mat] of Object.entries(ARUCO_4X4_GRIDS)) {
+          let matches = 0;
+          for (let r = 0; r < 6; r++) {
+            for (let c = 0; c < 6; c++) {
+              const bit = cellVals[r * 6 + c] < thresh ? 1 : 0;
+              if (bit === mat[r][c]) matches += 1;
+            }
+          }
+          if (matches > bestScore) {
+            bestScore = matches;
+            const pxSide = side * scaleBack;
+            const padCard = Math.round(pxSide * 0.22);
+            bestMarker = {
+              scale_method: `aruco_marker:10cm (id ${idStr})`,
+              cm_per_px: 10.0 / Math.max(1, pxSide),
+              confidence: Number((0.90 + (matches - 35) * 0.06).toFixed(2)),
+              marker_id: Number(idStr),
+              bboxPx: {
+                x0: Math.max(0, Math.round(rx0 * scaleBack) - padCard),
+                y0: Math.max(0, Math.round(y0 * scaleBack) - padCard),
+                x1: Math.min(canvas.width, Math.round((rx0 + side) * scaleBack) + padCard),
+                y1: Math.min(canvas.height, Math.round((y0 + side) * scaleBack) + padCard),
+              },
+            };
+          }
+        }
       }
-      if (bestMarker) break;
     }
     if (bestMarker) return bestMarker;
 
@@ -664,8 +696,8 @@
     return round2(val);
   }
 
-  // Vertical spine boundary valley projection on canvas
-  function segmentSpinesFromCanvas(canvas) {
+  // Detect BOTH vertical shelf spines AND horizontal stacked books lying flat (no shelf required)
+  function segmentSpinesFromCanvas(canvas, excludeBox = null) {
     const w = canvas.width;
     const h = canvas.height;
     const sw = Math.min(640, w);
@@ -678,52 +710,196 @@
     ctx.drawImage(canvas, 0, 0, sw, sh);
     const data = ctx.getImageData(0, 0, sw, sh).data;
 
-    // Shelf vertical band (middle 68% by default) and vertical Sobel edge energy per X column
+    const gray = new Float32Array(sw * sh);
+    for (let i = 0; i < sw * sh; i++) {
+      const p = i * 4;
+      gray[i] = 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
+    }
+
+    // 1. Horizontal book stack detection (strong contiguous horizontal seams — handles stacks occupying 25%..90% of frame)
+    const xMargin = Math.round(sw * 0.06);
+    const yPad = Math.round(sh * 0.06);
+    const rowEnergy = new Float32Array(sh);
+    for (let y = yPad; y < sh - yPad; y++) {
+      // Score in 3 overlapping horizontal bands so narrow stacks in left/center/right aren't diluted by background
+      const bands = [
+        [xMargin, Math.round(sw * 0.52)],
+        [Math.round(sw * 0.24), Math.round(sw * 0.76)],
+        [Math.round(sw * 0.48), sw - xMargin],
+      ];
+      let maxBand = 0;
+      for (const [bx0, bx1] of bands) {
+        let e = 0;
+        for (let x = bx0; x < bx1; x++) e += Math.abs(gray[(y + 1) * sw + x] - gray[(y - 1) * sw + x]);
+        const meanB = e / Math.max(1, bx1 - bx0);
+        if (meanB > maxBand) maxBand = meanB;
+      }
+      rowEnergy[y] = maxBand;
+    }
+    const avgRowE = rowEnergy.reduce((a, b) => a + b, 0) / sh;
+    const rowMeanLuma = new Float32Array(sh);
+    for (let y = yPad; y < sh - yPad; y++) {
+      let s = 0;
+      for (let x = Math.round(sw * 0.18); x < Math.round(sw * 0.82); x++) s += gray[y * sw + x];
+      rowMeanLuma[y] = s / Math.max(1, Math.round(sw * 0.64));
+    }
+    const rowPeaks = [];
+    const minSlabH = Math.max(18, Math.round(sh * 0.056));
+    for (let y = yPad + 5; y < sh - yPad - 5; y++) {
+      if (rowEnergy[y] <= Math.max(14, avgRowE * 1.35)) continue;
+      if (rowEnergy[y] < rowEnergy[y - 1] || rowEnergy[y] < rowEnergy[y + 1]) continue;
+      const lumDiff = Math.abs(rowMeanLuma[Math.max(yPad, y - 5)] - rowMeanLuma[Math.min(sh - yPad - 1, y + 5)]);
+      const darkSeam = rowMeanLuma[y] < Math.min(rowMeanLuma[Math.max(yPad, y - 4)], rowMeanLuma[Math.min(sh - yPad - 1, y + 4)]) - 10;
+      if (lumDiff < 14 && !darkSeam) continue;
+      if (!rowPeaks.length || y - rowPeaks[rowPeaks.length - 1] >= minSlabH) rowPeaks.push(y);
+    }
+
+    const hBoxes = [];
+    for (let i = 0; i < rowPeaks.length - 1; i++) {
+      const by0 = rowPeaks[i];
+      const by1 = rowPeaks[i + 1];
+      const bh = by1 - by0;
+      if (bh < minSlabH || bh > sh * 0.24) continue;
+
+      // Sample outer background luma AT THIS EXACT SLAB'S ROWS [by0..by1] so desk/wall horizons do not leak across
+      let localBgSum = 0;
+      let localBgCnt = 0;
+      for (let y = by0 + 2; y < by1 - 2; y += 2) {
+        for (const bx of [4, 8, sw - 9, sw - 5]) {
+          localBgSum += gray[y * sw + bx];
+          localBgCnt += 1;
+        }
+      }
+      const localBg = localBgSum / Math.max(1, localBgCnt);
+
+      const colActive = new Uint8Array(sw);
+      const colEdge = new Float32Array(sw);
+      for (let x = 8; x < sw - 8; x++) {
+        let e = 0;
+        let luma = 0;
+        for (let y = by0 + 2; y < by1 - 2; y++) {
+          const g = gray[y * sw + x];
+          luma += g;
+          e += Math.abs(gray[y * sw + Math.min(sw - 1, x + 1)] - gray[y * sw + Math.max(0, x - 1)]);
+        }
+        const meanE = e / Math.max(1, bh - 4);
+        const meanL = luma / Math.max(1, bh - 4);
+        colEdge[x] = meanE;
+        if (meanE > 4.5 || Math.abs(meanL - localBg) > 22) colActive[x] = 1;
+      }
+
+      // Extract ALL non-background contiguous spans >= 18% width; prefer spans with actual book-text edges inside
+      const maxGap = Math.max(10, Math.round(sw * 0.025));
+      const segs = [];
+      let curStart = -1;
+      let gap = 0;
+      for (let x = 8; x < sw - 8; x++) {
+        if (colActive[x]) {
+          if (curStart === -1) curStart = x;
+          gap = 0;
+        } else if (curStart !== -1) {
+          gap += 1;
+          if (gap >= maxGap) {
+            segs.push([curStart, x - gap]);
+            curStart = -1;
+            gap = 0;
+          }
+        }
+      }
+      if (curStart !== -1) segs.push([curStart, sw - 9 - gap]);
+
+      let chosen = null;
+      let bestScore = 0;
+      for (const [sx0, sx1] of segs) {
+        const bw = sx1 - sx0;
+        if (bw < sw * 0.18 || bw / Math.max(1, bh) < 2.2) continue;
+        let innerEdge = 0;
+        for (let x = sx0 + 3; x < sx1 - 3; x++) innerEdge += colEdge[x];
+        const meanInner = innerEdge / Math.max(1, bw - 6);
+        if (meanInner < 3.6) continue;
+        const sc = bw * meanInner;
+        if (sc > bestScore) {
+          bestScore = sc;
+          chosen = [sx0, sx1];
+        }
+      }
+      if (!chosen) continue;
+      const [x0, x1] = chosen;
+      const boxObj = {
+        x0: Math.max(0, Math.round((x0 - 3) * scale)),
+        y0: Math.max(0, Math.round((by0 - 2) * scale)),
+        x1: Math.min(w, Math.round((x1 + 3) * scale)),
+        y1: Math.min(h, Math.round((by1 + 2) * scale)),
+        orientation: "horizontal_stack",
+      };
+      if (excludeBox) {
+        const ix0 = Math.max(boxObj.x0, excludeBox.x0);
+        const iy0 = Math.max(boxObj.y0, excludeBox.y0);
+        const ix1 = Math.min(boxObj.x1, excludeBox.x1);
+        const iy1 = Math.min(boxObj.y1, excludeBox.y1);
+        if (ix1 > ix0 && iy1 > iy0) {
+          const inter = (ix1 - ix0) * (iy1 - iy0);
+          const area = Math.max(1, (boxObj.x1 - boxObj.x0) * (boxObj.y1 - boxObj.y0));
+          if (inter / area > 0.45) continue;
+        }
+      }
+
+      hBoxes.push(boxObj);
+      if (hBoxes.length >= 14) break;
+    }
+
+    // 2. Vertical shelf spine detection requiring FULL continuous spine edge coverage (rejects short letter strokes!)
     const yStart = Math.round(sh * 0.14);
     const yEnd = Math.round(sh * 0.86);
+    const bandH = yEnd - yStart;
     const colEnergy = new Float32Array(sw);
+    const colCoverage = new Float32Array(sw);
     for (let x = 2; x < sw - 2; x++) {
       let e = 0;
+      let cov = 0;
       for (let y = yStart; y < yEnd; y++) {
-        const idxL = (y * sw + x - 1) * 4;
-        const idxR = (y * sw + x + 1) * 4;
-        const gL = 0.3 * data[idxL] + 0.59 * data[idxL + 1] + 0.11 * data[idxL + 2];
-        const gR = 0.3 * data[idxR] + 0.59 * data[idxR + 1] + 0.11 * data[idxR + 2];
-        e += Math.abs(gR - gL);
+        const diff = Math.abs(gray[y * sw + x + 1] - gray[y * sw + x - 1]);
+        e += diff;
+        if (diff > 12) cov += 1;
       }
-      colEnergy[x] = e / Math.max(1, yEnd - yStart);
+      colEnergy[x] = e / Math.max(1, bandH);
+      colCoverage[x] = cov / Math.max(1, bandH);
     }
 
-    const avgE = colEnergy.reduce((a, b) => a + b, 0) / sw;
-    const peaks = [];
-    const minSpineW = Math.max(12, Math.round(sw * 0.018));
-    for (let x = 10; x < sw - 10; x++) {
-      if (colEnergy[x] > Math.max(11, avgE * 1.45) && colEnergy[x] >= colEnergy[x - 1] && colEnergy[x] >= colEnergy[x + 1]) {
-        if (!peaks.length || x - peaks[peaks.length - 1] >= minSpineW) peaks.push(x);
+    const avgColE = colEnergy.reduce((a, b) => a + b, 0) / sw;
+    const colPeaks = [];
+    const minSpineW = Math.max(14, Math.round(sw * 0.02));
+    for (let x = 12; x < sw - 12; x++) {
+      // Only tall continuous spine edges (>= 44% of shelf band height) qualify — text letters (< 15%) are rejected
+      if (colCoverage[x] >= 0.44 && colEnergy[x] > Math.max(13, avgColE * 1.45) && colEnergy[x] >= colEnergy[x - 1] && colEnergy[x] >= colEnergy[x + 1]) {
+        if (!colPeaks.length || x - colPeaks[colPeaks.length - 1] >= minSpineW) colPeaks.push(x);
       }
     }
 
-    const boxes = [];
-    for (let i = 0; i < peaks.length - 1; i++) {
-      const bx0 = peaks[i];
-      const bx1 = peaks[i + 1];
+    const vBoxes = [];
+    for (let i = 0; i < colPeaks.length - 1; i++) {
+      const bx0 = colPeaks[i];
+      const bx1 = colPeaks[i + 1];
       const bw = bx1 - bx0;
-      if (bw < minSpineW || bw > sw * 0.22) continue;
-      // Verify segment has real texture / contrast inside (not blank wall)
+      if (bw < minSpineW || bw > sw * 0.18) continue;
+      if (bandH / Math.max(1, bw) < 2.3) continue;
       let innerSum = 0;
       for (let x = bx0 + 2; x < bx1 - 2; x++) innerSum += colEnergy[x];
       if (innerSum / Math.max(1, bw - 4) < 3.5) continue;
 
-      boxes.push({
+      vBoxes.push({
         x0: Math.round(bx0 * scale),
         y0: Math.round(yStart * scale),
         x1: Math.round(bx1 * scale),
         y1: Math.round(yEnd * scale),
         orientation: "vertical",
       });
-      if (boxes.length >= 18) break;
+      if (vBoxes.length >= 18) break;
     }
-    return boxes;
+
+    if (hBoxes.length >= 2 && vBoxes.length < 2) return hBoxes;
+    if (vBoxes.length >= 2 && hBoxes.length < 2) return vBoxes;
+    return hBoxes.length >= vBoxes.length ? hBoxes : vBoxes;
   }
 
   async function ensureTesseractWorker() {
@@ -752,53 +928,141 @@
   async function ocrUprightSpine(sourceCanvas, box) {
     const worker = await ensureTesseractWorker();
     if (!worker) return { text: "", confidence: 0 };
-    const w = Math.max(12, box.x1 - box.x0);
-    const h = Math.max(20, box.y1 - box.y0);
+    const w = Math.max(14, box.x1 - box.x0);
+    const h = Math.max(14, box.y1 - box.y0);
     let best = { text: "", confidence: 0 };
 
     const angles = box.orientation === "horizontal_stack" ? [0] : [0, -90, 90];
+    const filters = ["contrast(145%) grayscale(100%)", "invert(100%) contrast(155%) grayscale(100%)"];
+    const pad = 18;
+
     for (const deg of angles) {
-      const c = document.createElement("canvas");
       const rot = Math.abs(deg) === 90;
-      c.width = rot ? h : w;
-      c.height = rot ? w : h;
-      const ctx = c.getContext("2d");
-      ctx.fillStyle = "#fff";
-      ctx.fillRect(0, 0, c.width, c.height);
-      ctx.save();
-      ctx.translate(c.width / 2, c.height / 2);
-      ctx.rotate((deg * Math.PI) / 180);
-      ctx.filter = "contrast(135%) grayscale(100%)";
-      ctx.drawImage(sourceCanvas, box.x0, box.y0, w, h, -w / 2, -h / 2, w, h);
-      ctx.restore();
-      try {
-        const res = await worker.recognize(c);
-        const txt = String(res?.data?.text || "").replace(/\s+/g, " ").trim();
-        const conf = Number(res?.data?.confidence || 0);
-        const alnum = txt.replace(/[^a-zA-Z0-9]/g, "").length;
-        const score = (conf / 100) * Math.min(1, alnum / 10);
-        if (alnum >= 4 && conf >= 45 && score > best.confidence) {
-          best = { text: txt, confidence: round2(Math.min(0.95, conf / 100)) };
-        }
-      } catch (_) {}
+      const rw = rot ? h : w;
+      const rh = rot ? w : h;
+      const zoom = Math.min(2.6, Math.max(1.0, 90 / Math.max(1, Math.min(rw, rh))));
+      for (const flt of filters) {
+        const c = document.createElement("canvas");
+        c.width = Math.round(rw * zoom) + pad * 2;
+        c.height = Math.round(rh * zoom) + pad * 2;
+        const ctx = c.getContext("2d");
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, c.width, c.height);
+        ctx.save();
+        ctx.translate(c.width / 2, c.height / 2);
+        ctx.rotate((deg * Math.PI) / 180);
+        ctx.filter = flt;
+        ctx.drawImage(sourceCanvas, box.x0, box.y0, w, h, -(w * zoom) / 2, -(h * zoom) / 2, w * zoom, h * zoom);
+        ctx.restore();
+        try {
+          const res = await worker.recognize(c);
+          const txt = String(res?.data?.text || "").replace(/\s+/g, " ").trim();
+          const conf = Number(res?.data?.confidence || 0);
+          const alphaOnly = txt.replace(/[^a-zA-Z]/g, "").length;
+          const words = txt.split(/\s+/).filter((t) => /[a-zA-Z]{2,}/.test(t));
+          const score = (conf / 100) * Math.min(1, alphaOnly / 8);
+          if (alphaOnly >= 4 && words.length >= 1 && conf >= 48 && score > best.confidence) {
+            best = { text: txt, confidence: round2(Math.min(0.95, conf / 100)) };
+          }
+        } catch (_) {}
+      }
     }
     return best;
   }
 
-  // CORS-safe Open Library Catalog Resolution
+  // Whole-frame OCR fallback for stacked/angled books without uniform border edges
+  async function ocrFrameLinesFallback(sourceCanvas) {
+    const worker = await ensureTesseractWorker();
+    if (!worker) return [];
+    const results = [];
+    const cw = sourceCanvas.width;
+    const ch = sourceCanvas.height;
+    const passes = [
+      { deg: 0, flt: "contrast(140%) grayscale(100%)", orient: "horizontal_stack" },
+      { deg: 0, flt: "invert(100%) contrast(150%) grayscale(100%)", orient: "horizontal_stack" },
+      { deg: -90, flt: "contrast(140%) grayscale(100%)", orient: "vertical" },
+    ];
+    const seen = [];
+    for (const p of passes) {
+      const c = document.createElement("canvas");
+      const rot = Math.abs(p.deg) === 90;
+      const scale = Math.min(1.0, 1100 / Math.max(cw, ch));
+      const dw = Math.round(cw * scale);
+      const dh = Math.round(ch * scale);
+      c.width = rot ? dh : dw;
+      c.height = rot ? dw : dh;
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.save();
+      ctx.translate(c.width / 2, c.height / 2);
+      ctx.rotate((p.deg * Math.PI) / 180);
+      ctx.filter = p.flt;
+      ctx.drawImage(sourceCanvas, 0, 0, cw, ch, -dw / 2, -dh / 2, dw, dh);
+      ctx.restore();
+      try {
+        const res = await worker.recognize(c);
+        for (const line of res?.data?.lines || []) {
+          const txt = String(line.text || "").replace(/\s+/g, " ").trim();
+          const conf = Number(line.confidence || 0);
+          const alphaOnly = txt.replace(/[^a-zA-Z]/g, "").length;
+          const words = txt.split(/\s+/).filter((t) => /[a-zA-Z]{3,}/.test(t));
+          if (alphaOnly < 5 || words.length < 1 || conf < 55) continue;
+          if (seen.some((s) => tokenSetSimilarity(s, txt) >= 75)) continue;
+          seen.push(txt);
+          const bb = line.bbox || { x0: 40, y0: 40, x1: 300, y1: 90 };
+          // Expand text line bbox into full spine slab estimate in source pixels
+          const bx0 = rot ? Math.round((dh - bb.y1) / scale) : Math.round(bb.x0 / scale);
+          const bx1 = rot ? Math.round((dh - bb.y0) / scale) : Math.round(bb.x1 / scale);
+          const by0 = rot ? Math.round(bb.x0 / scale) : Math.round(bb.y0 / scale);
+          const by1 = rot ? Math.round(bb.x1 / scale) : Math.round(bb.y1 / scale);
+          const padX = p.orient === "horizontal_stack" ? Math.round((bx1 - bx0) * 0.25) : 12;
+          const padY = p.orient === "horizontal_stack" ? 14 : Math.round((by1 - by0) * 0.25);
+          results.push({
+            box: {
+              x0: Math.max(0, bx0 - padX),
+              y0: Math.max(0, by0 - padY),
+              x1: Math.min(cw, bx1 + padX),
+              y1: Math.min(ch, by1 + padY),
+              orientation: p.orient,
+            },
+            text: txt,
+            confidence: round2(Math.min(0.95, conf / 100)),
+          });
+        }
+      } catch (_) {}
+      if (results.length >= 10) break;
+    }
+    return results;
+  }
+
+  // CORS-safe Open Library Catalog Resolution (with partial-word query fallback for clipped spine OCR)
   async function resolveBookOpenLibrary(ocrText) {
-    const cleaned = String(ocrText || "").replace(/[^a-zA-Z0-9\s:'-]/g, " ").replace(/\s+/g, " ").trim();
+    const rawWords = String(ocrText || "").replace(/[^a-zA-Z0-9\s:'-]/g, " ").trim().split(/\s+/).filter((w) => w.length >= 2 && /[a-zA-Z]/.test(w));
+    const cleaned = rawWords.join(" ");
     if (cleaned.length < 4) return null;
     try {
-      const u = `https://openlibrary.org/search.json?q=${encodeURIComponent(cleaned)}&limit=5&language=eng&fields=key,title,author_name,publisher,first_publish_year,isbn,edition_key`;
-      const resp = await fetch(u);
-      if (!resp.ok) return null;
-      const data = await resp.json();
+      const queries = [cleaned];
+      if (rawWords.length >= 3) queries.push(rawWords.slice(0, -1).join(" "));
+      if (rawWords.length >= 2) queries.push(rawWords.slice(0, 2).join(" "));
+
+      let docs = [];
+      for (const qTry of queries) {
+        const u = `https://openlibrary.org/search.json?q=${encodeURIComponent(qTry)}&limit=5&language=eng&fields=key,title,author_name,publisher,first_publish_year,isbn,edition_key`;
+        const resp = await fetch(u);
+        if (resp.ok) {
+          const data = await resp.json();
+          if (data.docs?.length) {
+            docs = data.docs;
+            break;
+          }
+        }
+      }
       let bestDoc = null;
       let bestScore = 0;
-      for (const doc of data.docs || []) {
+      for (const doc of docs) {
         const sim = tokenSetSimilarity(cleaned, `${doc.title || ""} ${(doc.author_name || []).slice(0, 2).join(" ")}`);
-        if (sim >= 52 && sim > bestScore) {
+        if (sim >= 48 && sim > bestScore) {
           bestScore = sim;
           bestDoc = doc;
         }
@@ -1362,6 +1626,7 @@
     parseShelfWidthText,
     segmentSpinesFromCanvas,
     ocrUprightSpine,
+    ocrFrameLinesFallback,
     resolveBookOpenLibrary,
     fetchFxRate,
     priceBookBrowser,

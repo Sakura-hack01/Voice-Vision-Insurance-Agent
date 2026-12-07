@@ -119,6 +119,7 @@ let browserWallObs = [];
 let browserStatedWidthCm = null;
 let browserScaleInfo = null;
 let prevLumaGrid = null;
+let lastParsedLuma = null;
 let prevLiveTs = 0;
 let lastSpokenHintMs = 0;
 let isBrowserProcessing = false;
@@ -445,6 +446,7 @@ function initBrowserSession({ preloadDemo = false } = {}) {
   browserStatedWidthCm = null;
   browserScaleInfo = null;
   prevLumaGrid = null;
+  lastParsedLuma = null;
   sessionId = `swp_web_${Math.random().toString(16).slice(2, 10)}`;
   const loc = eng ? eng.getLocale(country, currency) : { country, countryName: country, currency };
   const modeLabel = engineConfig.mode === "browser" ? "Browser Engine Ready" : `Direct ${engineConfig.mode.toUpperCase()} Ready`;
@@ -489,6 +491,12 @@ async function processBrowserKeyframe(canvas, label = "shelf_1", forceSave = fal
     if (!forceSave && (qRes.quality.is_blurry || qRes.quality.is_panning_fast || qRes.quality.is_too_dark)) {
       return;
     }
+    if (!forceSave && lastParsedLuma && lastParsedLuma.length === qRes.gray.length) {
+      let diff = 0;
+      for (let i = 0; i < qRes.gray.length; i += 4) diff += Math.abs(qRes.gray[i] - lastParsedLuma[i]);
+      if (diff / (qRes.gray.length / 4) < 9.5) return; // Stationary duplicate view
+    }
+    lastParsedLuma = qRes.gray;
 
     browserFrameIdx += 1;
     const elapsed = sweepStartMs ? Math.floor((Date.now() - sweepStartMs) / 1000) : browserFrameIdx * 3;
@@ -597,27 +605,36 @@ async function processBrowserKeyframe(canvas, label = "shelf_1", forceSave = fal
         }
       }
     } else {
-      pushBrowserActivity("ocr", `Segmenting spines & running Tesseract.js on ${frameRef}...`, "running");
-      const boxes = eng.segmentSpinesFromCanvas(canvas);
+      pushBrowserActivity("ocr", `Detecting vertical shelves & horizontal stacks in ${frameRef}...`, "running");
+      const segBoxes = eng.segmentSpinesFromCanvas(canvas, foundScale?.bboxPx || browserScaleInfo?.bboxPx || null);
       const trimAnchors = [];
+      const candidateRecs = [];
       let pos = existingBooks.length + 1;
-      for (const box of boxes) {
+
+      const buildRecordFromCandidate = async (box, preOcr = null) => {
         const pxH = Math.max(1, box.y1 - box.y0);
         const pxW = Math.max(1, box.x1 - box.x0);
-        const ocr = await eng.ocrUprightSpine(canvas, box);
+        const isStack = box.orientation === "horizontal_stack";
+        const majorPx = isStack ? Math.max(pxW, pxH) : pxH;
+        const minorPx = isStack ? Math.min(pxW, pxH) : pxW;
+        const ocr = preOcr || (await eng.ocrUprightSpine(canvas, box));
         const legible = ocr.confidence >= 0.55 && String(ocr.text || "").length >= 4;
         let rec = {
           id: `book_${String(pos).padStart(3, "0")}`,
-          shelf: label,
+          shelf: isStack ? `${label}_stack` : label,
           position: pos,
           frame_ref: frameRef,
+          orientation: box.orientation || "vertical",
+          _boxKey: `${box.orientation}:${Math.round(box.x0 / 60)}_${Math.round(box.y0 / 40)}`,
           status: legible ? "identified" : "unidentified",
           title: legible ? ocr.text : "",
           author: "",
           edition: "",
           isbn: "",
-          spine_height_cm: cmPerPx > 0 ? Number((pxH * cmPerPx).toFixed(1)) : 0,
-          spine_thickness_cm: cmPerPx > 0 ? Number((pxW * cmPerPx).toFixed(1)) : 0,
+          spine_height_cm: cmPerPx > 0 ? Number((majorPx * cmPerPx).toFixed(1)) : 0,
+          spine_thickness_cm: cmPerPx > 0 ? Number((minorPx * cmPerPx).toFixed(1)) : 0,
+          _majorPx: majorPx,
+          _minorPx: minorPx,
           id_confidence: Number((ocr.confidence || 0.3).toFixed(2)),
           replacement_cost: { amount: 0, source: "", url: "", retrieved_at: "", converted: false },
           used_value: { amount: 0, source: "", url: "", retrieved_at: "", condition_assumed: "", converted: false },
@@ -629,14 +646,16 @@ async function processBrowserKeyframe(canvas, label = "shelf_1", forceSave = fal
             rec.author = cat.author || "";
             rec.isbn = cat.isbn || "";
             rec.edition = cat.edition || "";
-            if (cat.catalog_height_cm) trimAnchors.push({ catalogHeightCm: cat.catalog_height_cm, pxHeight: pxH });
+            if (cat.catalog_height_cm) trimAnchors.push({ catalogHeightCm: cat.catalog_height_cm, pxHeight: majorPx });
             if (cat.publication_year && cat.publication_year < 1965) {
               rec.status = "needs_appraisal";
               rec.appraisal_reason = `Pre-1965 publication (${cat.publication_year}) routed for appraisal.`;
             }
           } else {
-            // Strict abstention: OCR text didn't cleanly resolve -> keep confidence low or mark unidentified if noisy
-            if (rec.id_confidence < 0.68) {
+            const realWords = ocr.text.split(/\s+/).filter((t) => /^[a-zA-Z'-]{3,}$/.test(t));
+            const maxWord = realWords.reduce((m, w) => Math.max(m, w.length), 0);
+            // Strict abstention: uncataloged OCR shards ("B E rc", "al L IT") MUST remain unidentified
+            if (rec.id_confidence < 0.78 || realWords.length < 2 || maxWord < 4) {
               rec.status = "unidentified";
               rec.title = "";
             }
@@ -645,20 +664,47 @@ async function processBrowserKeyframe(canvas, label = "shelf_1", forceSave = fal
             rec = await eng.priceBookBrowser(rec, country, currency, { googleBooksKey: engineConfig.googleBooksKey });
           }
         }
-        const dup = rec.title && existingBooks.some((eb) => eb.title && eng.tokenSetSimilarity(eb.title, rec.title) >= 82);
-        if (!dup) {
+        return rec;
+      };
+
+      for (const box of segBoxes) {
+        candidateRecs.push(await buildRecordFromCandidate(box));
+      }
+
+      // If segmented edge boxes found 0 legible titles (e.g. stacked books without clear seams), scan full frame lines directly
+      const hasLegibleSeg = candidateRecs.some((r) => r.status !== "unidentified");
+      if (!hasLegibleSeg && typeof eng.ocrFrameLinesFallback === "function") {
+        const lineCands = await eng.ocrFrameLinesFallback(canvas);
+        for (const lc of lineCands) {
+          const dupTitle = candidateRecs.some((r) => r.title && eng.tokenSetSimilarity(r.title, lc.text) >= 75);
+          if (!dupTitle) candidateRecs.push(await buildRecordFromCandidate(lc.box, { text: lc.text, confidence: lc.confidence }));
+        }
+      }
+
+      // Gate out empty wall/room false-positives: only keep unidentified rects if frame has >=1 legible book OR >=2 stacked slabs
+      const anyIdentified = candidateRecs.some((r) => r.status !== "unidentified");
+      const alignedStack = segBoxes.length >= 2 && segBoxes.every((b) => b.orientation === "horizontal_stack");
+      const filteredRecs = anyIdentified || alignedStack ? candidateRecs : [];
+
+      for (const rec of filteredRecs) {
+        const dupTitle = rec.title && existingBooks.some((eb) => eb.title && eng.tokenSetSimilarity(eb.title, rec.title) >= 82);
+        const dupBox = !rec.title && existingBooks.some((eb) => !eb.title && eb._boxKey && eb._boxKey === rec._boxKey);
+        if (!dupTitle && !dupBox) {
+          rec.id = `book_${String(pos).padStart(3, "0")}`;
+          rec.position = pos;
           existingBooks.push(rec);
           newBooks.push(rec);
           pos += 1;
         }
       }
+
       if (!browserScaleInfo && trimAnchors.length) {
         browserScaleInfo = eng.detectCalibrationFromCanvas(canvas, browserStatedWidthCm, trimAnchors);
         if (browserScaleInfo?.cm_per_px) {
           for (const b of existingBooks) {
-            if (b.spine_height_cm === 0) {
-              b.spine_height_cm = 22.8;
-              b.spine_thickness_cm = 2.6;
+            if (b.spine_height_cm === 0 && b._majorPx) {
+              b.spine_height_cm = Number((b._majorPx * browserScaleInfo.cm_per_px).toFixed(1));
+              b.spine_thickness_cm = Number((b._minorPx * browserScaleInfo.cm_per_px).toFixed(1));
             }
           }
         }
@@ -695,6 +741,8 @@ async function processBrowserKeyframe(canvas, label = "shelf_1", forceSave = fal
       const msg = `Logged ${newBooks.length} books in ${frameRef} (${ided} identified, ${newBooks.length - ided} unverified/review).`;
       appendBrowserTurn("Agent", msg);
       speakTextFallback(msg);
+    } else if (forceSave) {
+      appendBrowserTurn("Agent", `Captured ${frameRef}, but no crisp book spines or stacked titles were readable — move ~0.6m closer and hold steady.`);
     }
   } finally {
     isBrowserProcessing = false;
