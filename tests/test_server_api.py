@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import zipfile
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -26,7 +28,7 @@ def _make_aruco_shelf_jpeg() -> bytes:
 
 def test_session_lifecycle_frame_upload_and_packet_zip():
     sessions.clear()
-    with TestClient(app, base_url="http://127.0.0.1:4177") as client:
+    with patch.dict(os.environ, {"LLM_PROVIDER": "none"}, clear=False), TestClient(app, base_url="http://127.0.0.1:4177") as client:
         assert client.get("/api/health").status_code == 200
         assert client.get("/").status_code == 200
         assert "RISD CALIBRATION TARGET" in client.get("/api/calibration/aruco.svg").text

@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from app.live_transports import _resample_pcm16_16k_to_24k
 from app.llm_provider import (
     _search_web_open_backends,
+    check_ollama_health,
     detect_provider_status,
     grounded_web_search_json,
     structured_vision_call,
@@ -182,10 +183,50 @@ def test_pcm_16k_to_24k_resampling():
 
 
 def test_health_reports_configured_provider():
-    clean = {k: "" for k in ["LLM_PROVIDER", "OPENAI_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY"]}
+    clean = {k: "" for k in _ALL_ENV_KEYS}
     with patch.dict(os.environ, {**clean, "OPENAI_API_KEY": "sk-test"}, clear=False):
         with TestClient(app, base_url="http://127.0.0.1:4177") as c:
             h = c.get("/api/health").json()
             assert h["provider"] == "openai"
             assert h["live_mode"] == "openai_realtime"
             assert h["search_backend"] == "openai_web_search"
+
+
+def test_ollama_native_structured_vision_and_health():
+    clean = {k: "" for k in _ALL_ENV_KEYS}
+    captured = {}
+
+    class _FakeOllamaHTTP:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, json=None):
+            captured["url"] = url
+            captured["json"] = json
+            return NS(
+                status_code=200,
+                raise_for_status=lambda: None,
+                json=lambda: {"message": {"content": '{"title": "Interaction of Color", "confidence": 0.93}'}},
+            )
+
+        async def get(self, url):
+            return NS(
+                status_code=200,
+                json=lambda: {"models": [{"name": "qwen2.5vl:7b"}]},
+            )
+
+    with patch.dict(os.environ, {**clean, "LLM_PROVIDER": "ollama", "OLLAMA_MODEL": "qwen2.5vl:7b"}, clear=False), \
+         patch("app.llm_provider.httpx.AsyncClient", return_value=_FakeOllamaHTTP()):
+        parsed = asyncio.run(structured_vision_call(b"\xff\xd8\xff", "Read spine", _SimpleSchema))
+        assert parsed is not None
+        assert parsed.title == "Interaction of Color"
+        assert captured["url"].endswith("/api/chat")
+        assert isinstance(captured["json"]["format"], dict)
+        assert len(captured["json"]["messages"][0]["images"]) == 1
+
+        health_info = asyncio.run(check_ollama_health("qwen2.5vl:7b"))
+        assert health_info["reachable"] is True
+        assert health_info["model_pulled"] is True

@@ -229,14 +229,66 @@ def _strip_json_fences(raw: str) -> str:
     return m.group(0) if m else txt
 
 
+def _ollama_root_url() -> str:
+    raw = _env("OLLAMA_BASE_URL") or "http://localhost:11434"
+    root = raw.rstrip("/")
+    if root.endswith("/v1"):
+        root = root[:-3]
+    return root
+
+
+async def check_ollama_health(model: str | None = None) -> dict[str, Any]:
+    """Check whether local Ollama daemon is reachable and whether the configured model is pulled."""
+    root = _ollama_root_url()
+    target = model or _env("OLLAMA_MODEL") or "qwen2.5vl:7b"
+    try:
+        async with httpx.AsyncClient(timeout=1.5) as http:
+            r = await http.get(f"{root}/api/tags")
+            if r.status_code != 200:
+                return {"reachable": False, "model_pulled": False, "target_model": target, "available_models": []}
+            models = [str(m.get("name") or "") for m in r.json().get("models", [])]
+            pulled = any(m == target or m.startswith(f"{target}:") or target.split(":")[0] == m.split(":")[0] for m in models)
+            return {"reachable": True, "model_pulled": pulled, "target_model": target, "available_models": models}
+    except Exception:
+        return {"reachable": False, "model_pulled": False, "target_model": target, "available_models": []}
+
+
+async def ollama_chat_json(
+    prompt: str,
+    *,
+    model: str,
+    schema_dict: Optional[dict[str, Any]] = None,
+    image_b64: str = "",
+    temperature: float = 0.1,
+    timeout_s: float = 60.0,
+) -> str:
+    """Call Ollama's native `/api/chat` endpoint with grammar-constrained JSON schema & optional base64 image."""
+    root = _ollama_root_url()
+    msg: dict[str, Any] = {"role": "user", "content": prompt}
+    if image_b64:
+        msg["images"] = [image_b64]
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": [msg],
+        "stream": False,
+        "options": {"temperature": temperature},
+    }
+    if schema_dict is not None:
+        payload["format"] = schema_dict
+    else:
+        payload["format"] = "json"
+
+    async with httpx.AsyncClient(timeout=httpx.Timeout(timeout_s, connect=3.0)) as http:
+        r = await http.post(f"{root}/api/chat", json=payload)
+        r.raise_for_status()
+        return str((r.json().get("message") or {}).get("content") or "{}")
+
+
 def _openai_client(provider: str = "openai"):
     from openai import AsyncOpenAI
 
     if provider == "ollama":
-        base = _env("OLLAMA_BASE_URL") or "http://localhost:11434/v1"
-        if not base.rstrip("/").endswith("/v1"):
-            base = base.rstrip("/") + "/v1"
-        return AsyncOpenAI(api_key=_env("OLLAMA_API_KEY") or "ollama", base_url=base)
+        return AsyncOpenAI(api_key=_env("OLLAMA_API_KEY") or "ollama", base_url=f"{_ollama_root_url()}/v1")
     if provider == "huggingface":
         return AsyncOpenAI(
             api_key=_env("HF_TOKEN") or _env("HUGGINGFACE_API_KEY"),
@@ -321,6 +373,17 @@ async def structured_vision_call(
             timeout_s,
         )
         return schema_cls.model_validate_json(resp.text)
+
+    if status.provider == "ollama":
+        raw = await ollama_chat_json(
+            prompt,
+            model=status.vision_model,
+            schema_dict=schema_cls.model_json_schema(),
+            image_b64=b64,
+            temperature=0.1,
+            timeout_s=timeout_s,
+        )
+        return schema_cls.model_validate_json(_strip_json_fences(raw))
 
     if status.provider in _OPENAI_STYLE_PROVIDERS:
         client = _openai_client(status.provider)
@@ -596,6 +659,8 @@ async def grounded_web_search_json(
 
 async def simple_text_chat(prompt: str, *, status: Optional[ProviderStatus] = None, json_mode: bool = False) -> str:
     st = status or detect_provider_status()
+    if st.provider == "ollama":
+        return await ollama_chat_json(prompt, model=st.vision_model, schema_dict=None, temperature=0.0, timeout_s=45.0)
     if st.provider in _OPENAI_STYLE_PROVIDERS:
         client = _openai_client(st.provider)
         kwargs: dict[str, Any] = {

@@ -58,12 +58,16 @@ def test_synthetic_shelf_segmentation_and_upright_ocr():
 
 
 def test_blurry_unreadable_spine_never_guesses_title():
-    # Blurred image with no genai client -> must abstain cleanly
+    import os
+    from unittest.mock import patch
+
+    # Blurred image with no vision backend -> must abstain cleanly
     blank_blur = np.full((400, 600, 3), 180, dtype=np.uint8)
     cv2.rectangle(blank_blur, (100, 60), (140, 340), (120, 120, 120), -1)
     blank_blur = cv2.GaussianBlur(blank_blur, (15, 15), 5)
 
-    books, _ = asyncio.run(extract_spines_from_frame(blank_blur, "frames/blur.jpg", genai_client=None))
+    with patch.dict(os.environ, {"LLM_PROVIDER": "none"}, clear=False):
+        books, _ = asyncio.run(extract_spines_from_frame(blank_blur, "frames/blur.jpg", genai_client=None))
     for bk in books:
         assert bk.status == "unidentified"
         assert bk.title == ""

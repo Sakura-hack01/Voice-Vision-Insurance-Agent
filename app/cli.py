@@ -60,7 +60,7 @@ async def run_sweep_from_frames(
             raw = p.read_bytes()
             if p.suffix.lower() == ".png":
                 img = cv2.imread(str(p))
-                ok, jpg = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_QUALITY), 92])
+                ok, jpg = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
                 raw = jpg.tobytes() if ok else raw
             _, kf = await ingest_incoming_frame(session, raw, high_res=True, zone_label=f"frame_{idx + 1}", force_save=True)
             if kf is not None:
@@ -77,7 +77,7 @@ async def run_sweep_from_frames(
             if not ret:
                 break
             if frame_idx % step == 0:
-                ok, jpg = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_QUALITY), 92])
+                ok, jpg = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
                 if ok:
                     _, kf = await ingest_incoming_frame(session, jpg.tobytes(), high_res=False)
                     if kf is not None:

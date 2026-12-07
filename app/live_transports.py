@@ -29,6 +29,7 @@ from app.llm_provider import (
     _OPENAI_STYLE_PROVIDERS,
     _openai_client,
     detect_provider_status,
+    ollama_chat_json,
     synthesize_pcm24_speech,
     transcribe_pcm16_audio,
 )
@@ -470,7 +471,34 @@ async def run_turn_voice_vision_bridge(
         reply_text = "Got it — continuing the sweep."
         tool_calls: list[dict[str, Any]] = []
         try:
-            if status.provider in _OPENAI_STYLE_PROVIDERS:
+            if status.provider == "ollama":
+                ollama_schema = {
+                    "type": "object",
+                    "properties": {
+                        "spoken_reply": {"type": "string"},
+                        "tool_calls": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "name": {"type": "string"},
+                                    "args": {"type": "object"},
+                                },
+                                "required": ["name", "args"],
+                            },
+                        },
+                    },
+                    "required": ["spoken_reply", "tool_calls"],
+                }
+                raw = await ollama_chat_json(
+                    prompt,
+                    model=status.vision_model,
+                    schema_dict=ollama_schema,
+                    image_b64=frame_b64,
+                    temperature=0.2,
+                    timeout_s=45.0,
+                )
+            elif status.provider in _OPENAI_STYLE_PROVIDERS:
                 client = _openai_client(status.provider)
                 content: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
                 if frame_b64:

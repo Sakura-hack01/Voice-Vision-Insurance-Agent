@@ -341,6 +341,17 @@ async function createSession() {
   });
   sessionId = payload.session_id;
   setConnStatus(payload.has_api_key ? "Ready" : "Add API Key", payload.has_api_key ? "cobalt" : "warn");
+  try {
+    const h = await api("/api/health");
+    if (h.stt_backend) serverSttBackend = h.stt_backend;
+    if (h.provider === "ollama" && h.ollama) {
+      if (!h.ollama.reachable) setConnStatus("Start Ollama (11434)", "warn");
+      else if (!h.ollama.model_pulled) setConnStatus(`Pull ${h.ollama.target_model}`, "warn");
+      else setConnStatus(`Ollama: ${h.ollama.target_model}`, "cobalt");
+    } else if (h.provider && h.provider !== "none") {
+      setConnStatus(`Ready (${h.provider})`, "cobalt");
+    }
+  } catch (_) {}
   renderState(payload.state);
   startSweepClock();
 }

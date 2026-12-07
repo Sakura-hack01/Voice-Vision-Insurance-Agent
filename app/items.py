@@ -96,7 +96,7 @@ async def extract_items_from_frame(
 
     extraction = FrameItemsExtraction(wall_id=wall_id_hint)
     if has_any_vision_or_live_client(genai_client):
-        ok, jpg = cv2.imencode(".jpg", img_bgr, [int(cv2.IMWRITE_QUALITY), 90])
+        ok, jpg = cv2.imencode(".jpg", img_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
         if ok:
             prompt = (
                 "Detect EVERY non-book item visible in this room frame. Do NOT list individual books.\n"

@@ -526,7 +526,7 @@ async def extract_spines_from_frame(
 
     extraction = FrameSpineExtraction()
     if has_any_vision_or_live_client(genai_client):
-        ok, jpg = cv2.imencode(".jpg", img_bgr, [int(cv2.IMWRITE_QUALITY), 92])
+        ok, jpg = cv2.imencode(".jpg", img_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
         if ok:
             prompt = (
                 "Inspect this bookshelf photograph carefully. Do NOT guess any titles or authors.\n"

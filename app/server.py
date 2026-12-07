@@ -36,7 +36,7 @@ from app.agent_orchestrator import (
 from app.config import LOCALES, SESSIONS_DIR, get_locale, get_model_settings
 from app.live_tools import TOOL_NAMES, build_live_config, tool_headline
 from app.live_transports import run_openai_realtime_bridge, run_turn_voice_vision_bridge
-from app.llm_provider import detect_provider_status
+from app.llm_provider import check_ollama_health, detect_provider_status
 from app.packet import enforce_price_integrity_and_compute_totals, render_risd_html_report, render_risd_pdf_report
 from app.schemas import ClaimPacket, SweepMetadata
 
@@ -180,8 +180,9 @@ def _append_turn(session: SweepSession, speaker: str, text: str, turn_id: str | 
 
 
 @app.get("/api/health")
-def health() -> dict[str, Any]:
+async def health() -> dict[str, Any]:
     status = detect_provider_status()
+    ollama_info = await check_ollama_health(status.vision_model) if status.provider == "ollama" else None
     return {
         "ok": True,
         "has_api_key": status.has_key,
@@ -192,6 +193,7 @@ def health() -> dict[str, Any]:
         "search_backend": status.search_backend,
         "stt_backend": status.stt_backend,
         "tts_backend": status.tts_backend,
+        "ollama": ollama_info,
         "tools": TOOL_NAMES,
         "locales": [{"code": k, "name": v.country_name, "currency": v.currency} for k, v in LOCALES.items()],
     }
